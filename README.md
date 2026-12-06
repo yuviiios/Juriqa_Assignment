@@ -1,189 +1,67 @@
-# Contract Analyzer
+# Juriqa — contract intelligence
 
-AI-powered legal contract analysis tool. Upload documents, ask questions, get verified answers with exact quotes from the text.
+Upload a text-based PDF or DOCX contract, ask questions, and open the passages behind the answer. The app is a single-user Next.js workspace with no login.
 
-## Features
+## What works
 
-### Part A: Core Features
-- **Document Upload**: Accept PDF and DOCX files with text extraction
-- **Chat Interface**: Ask questions about uploaded contracts
-- **Quote Verification**: All answers backed by verified quotes from the document
-- **Streaming Responses**: Answers appear token-by-token as they're generated
-- **Large Document Support**: Handles 150+ page contracts efficiently via chunking
+- **Library:** PDF/DOCX upload, extraction, scanned/empty document rejection, open, download, and delete. The UI shows an explicit processing state.
+- **Grounded chat:** Answers stream as drafts, then the server verifies every model-supplied quote against the correct document. Unsupported quotes invalidate the final answer. Stop retains the generated draft and labels it as unverified. Chat history is saved per document.
+- **Citation navigation:** Clicking a verified quote opens its document. PDF text items are searched across all pages; multi-line and page-spanning matches highlight on each affected page, and repeated matches can be cycled. DOCX citations highlight in an extracted-text reader.
+- **Large documents:** Text is split into overlapping chunks. Query terms rank the passages sent to standard chat; partial review is disclosed. Agentic research can search the full document in up to five tool rounds.
+- **Multiple documents:** Ask one comparative question across two to four files. Each quote is checked against its named source.
+- **Version comparison:** Compare every extracted paragraph of two documents. The view shows additions, removals, revisions, changed amounts, and a rule-based priority score with filtering and sorting.
 
-### Part B: Advanced Features
-- **Citation Highlighting**: Click a quote to jump to and highlight the passage in the PDF viewer
-- **Multi-Document Q&A**: Ask comparative questions across multiple documents at once
-- **Document Comparison**: Upload two versions and get a semantic diff showing what changed substantively
-- **Significance Scoring**: Changes ranked by legal/financial impact (1-10 scale) with filtering
+## Run locally
 
-### Part C: Agentic Research
-- **Autonomous Tool-Calling**: The AI uses tools to research documents independently
-  - `search_document(query)`: Search for matching passages
-  - `get_section(number)`: Retrieve a specific section
-  - `list_clauses()`: Identify standard contract clauses
-- **Multi-Round Reasoning**: Up to 5 rounds of tool calls per question
-- **Live Progress Display**: Watch as the AI searches and analyzes
-
-## Tech Stack
-
-- **Frontend**: Next.js 15, React, TypeScript, Tailwind CSS
-- **Backend**: Next.js API Routes
-- **PDF**: pdfjs-dist (rendering + text extraction)
-- **DOCX**: mammoth (text extraction)
-- **LLM**: Groq (Mixtral 8x7B) - free tier
-- **Storage**: Filesystem-based with JSON metadata
-
-## Getting Started
-
-### Prerequisites
-- Node.js 18+
-- Groq API key (free: groq.com)
-
-### Installation
+Requires Node.js 20+.
 
 ```bash
-npm install
-```
-
-### Configuration
-
-Create `.env.local`:
-```env
-GROQ_API_KEY=your_groq_api_key
-```
-
-### Run Locally
-
-```bash
+npm ci
+cp .env.local.example .env.local
+# Edit .env.local with your provider credentials and model
 npm run dev
-# Open http://localhost:3000
 ```
 
-### Build
+The AI provider must expose an OpenAI-compatible chat completions API with streaming and tool calls. The supplied example uses Groq:
+
+```env
+LLM_API_KEY=your_api_key_here
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-20b
+DATA_DIR=./data
+```
+
+`GROQ_API_KEY` remains accepted as a fallback. API keys belong only in environment variables; `.env.local` is ignored by Git.
 
 ```bash
+npm run test:unit
+npm run lint
 npm run build
 npm start
 ```
 
-## Usage
+Open [http://localhost:3000](http://localhost:3000).
 
-### 1. Standard Chat
-- Upload → Open document → Ask question → Get answer with verified quotes
-- Click quote to highlight in PDF viewer
+## Storage and deployment
 
-### 2. Multi-Document Q&A
-- Select 2+ docs → "Q&A: Multiple Docs" → Ask comparative question
-- Quotes labeled with source document
+`DATA_DIR` contains uploads, extracted text, metadata and chat history. Put it on a **persistent volume** for deployment (for example, a mounted disk on Railway or Render). The current filesystem store is intended for a single server instance. A stateless serverless deployment without persistent storage will lose documents and is not a supported production configuration. Set the three `LLM_*` variables on the host, run `npm run build`, then `npm start`.
 
-### 3. Document Comparison
-- Select 2 docs → "Compare: Two Versions" → See semantic diff
-- Filter by significance level (what changed matters, not just rewordings)
+No deployment URL or demo video is included in this repository.
 
-### 4. Agentic Research
-- Open document → "🔬 Agentic Research" → Ask complex question
-- Watch AI call tools autonomously, reasoning shown in real-time
+## Evidence handling
 
-## Quote Verification
+The model returns exact quotes in `[QUOTE]...[/QUOTE]` tags. Multi-document answers use `[QUOTE_DOC_1]`, `[QUOTE_DOC_2]`, and so on. The server collapses whitespace, checks the quote against the corresponding extracted text, and computes its own position. It never trusts model page numbers or offsets. If any quote is invalid or no quote is available, the final answer fails closed. Streaming text is marked as a draft and quote tags are hidden until verified.
 
-**How It Works**:
-1. LLM returns answer with quotes in `[QUOTE]text[/QUOTE]` format
-2. Backend extracts and normalizes quote (collapses whitespace)
-3. Searches for normalized text in document
-4. Only shows quote if found (marked "✓ Verified")
-5. If not found: marked "⚠ Unverified" or removed
+PDF citation placement is computed again from PDF.js text items in the viewer. The renderer and extractor can disagree on layout, so in unusual PDFs a verified quote may be shown with a location warning instead of a false highlight.
 
-**Where It Could Fail**:
-- Scanned PDF with poor OCR (character errors prevent matching)
-- Text extraction artifacts (extra spaces/line breaks)
-- Unicode/encoding issues
-- LLM heavily paraphrases (by design—we catch this)
+## Part C: agentic document research
 
-## Large Documents
+I chose agentic research because it gives the model a way to look beyond the initial retrieval window for targeted questions. It can call `search_document(query)`, `get_section(section_number)`, and `list_clauses()`, inspect results, and search again. The loop is capped at five research rounds. Unknown tools, invalid parameters and malformed JSON return an error observation to the model; they do not crash the request. Final quotes pass through the same verifier as standard chat.
 
-For docs > 8K tokens:
-1. Split into overlapping chunks (8K tokens, 500 token overlap)
-2. For each question, retrieve 5 most relevant chunks
-3. Send only relevant chunks to LLM
-4. Prevents hallucination about unseen sections
+## Limits
 
-## API Endpoints
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| POST | `/api/upload` | Upload document |
-| GET | `/api/documents` | List documents |
-| DELETE | `/api/documents?id=...` | Delete document |
-| POST | `/api/chat` | Chat single document |
-| POST | `/api/multi-chat` | Chat multiple documents |
-| POST | `/api/compare` | Compare two documents |
-| POST | `/api/agentic-chat` | Agentic research |
-| GET | `/api/pdf/[id]` | Serve PDF |
-
-## What's Done
-
-✅ Upload PDF + DOCX  
-✅ Quote verification  
-✅ Streaming chat with stop button  
-✅ PDF citation highlighting  
-✅ Multi-document Q&A  
-✅ Semantic document comparison  
-✅ Agentic research with tool-calling  
-✅ Error handling + loading states  
-✅ Responsive UI  
-
-## What's Not Done
-
-❌ Chat history persistence  
-❌ DOCX citation highlighting  
-❌ Scanned PDF detection  
-❌ Arabic/RTL support  
-❌ Anonymization  
-❌ Semantic embeddings  
-❌ Export as PDF/Word  
-
-## Part C: Agentic Research
-
-**Chosen**: Agentic tool-calling (not redlining)
-
-**Why**: Lower risk, cleaner outcome, visible reasoning, better for analysis
-
-**How**: LLM calls tools autonomously → max 5 rounds → progress shown → final answer with verified quotes
-
-## Deployment
-
-Ready for Vercel/Railway/Render
-
-```bash
-npm run build
-# Deploy to Vercel via GitHub integration or CLI
-```
-
-## Performance
-
-- First request: ~3-5s (LLM init)
-- Streaming starts: ~2s
-- Multi-doc comparison: ~5-10s
-- PDF rendering: smooth to ~100 pages
-
-## Known Issues
-
-- Large PDFs (500+) may timeout
-- Scanned PDFs may have extraction errors
-- Mobile layout basic (not fully responsive)
-- Quote verification fails on tables with complex formatting
-
-## Future Work
-
-1. Persist chat history
-2. DOCX highlighting
-3. Redlining with tracked changes
-4. Semantic search (embeddings)
-5. Better OCR handling
-6. Export with quotes
-7. Multi-language support
-
----
-
-Built with Next.js + Groq LLM
+- Scanned PDFs need OCR before upload; OCR is not included.
+- DOCX is displayed as extracted text, so the original Word formatting is available only in the downloaded file.
+- Retrieval may miss a relevant passage in a large document. A partial review is never presented as an exhaustive absence finding.
+- Paragraph comparison covers the full extracted text, but its priority score and descriptions are **heuristics**, not legal judgments. Reworded clauses need human review.
+- This build has no account isolation. Use a private, access-controlled deployment if contracts are sensitive.

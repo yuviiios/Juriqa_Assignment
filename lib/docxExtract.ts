@@ -11,6 +11,7 @@ export async function extractTextFromDOCX(buffer: Buffer): Promise<string> {
 
     return text;
   } catch (err) {
+    if (err instanceof Error && err.message.includes("No readable text")) throw err;
     throw new Error("Failed to extract text from DOCX");
   }
 }

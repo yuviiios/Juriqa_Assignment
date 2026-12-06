@@ -17,14 +17,17 @@ export async function GET(
       );
     }
 
-    const filepath = path.join(UPLOADS_DIR, doc.filename);
+    if (doc.fileType !== "pdf") {
+      return NextResponse.json({ error: "This document is not a PDF" }, { status: 400 });
+    }
+    const filepath = path.join(UPLOADS_DIR, path.basename(doc.filename));
 
     const buffer = await fs.readFile(filepath);
 
     return new NextResponse(buffer, {
       headers: {
         "Content-Type": "application/pdf",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch (err) {

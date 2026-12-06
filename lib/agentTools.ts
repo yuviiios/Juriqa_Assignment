@@ -1,4 +1,5 @@
 import { normalizeWhitespace } from "./quoteVerification";
+import { chunkDocument, selectRelevantChunks } from "./chunks";
 
 export interface ToolResult {
   toolName: string;
@@ -7,33 +8,38 @@ export interface ToolResult {
 
 export function searchDocument(query: string, documentText: string): string {
   const normalizedQuery = normalizeWhitespace(query).toLowerCase();
-  const lines = documentText.split("\n");
-
-  const matches = lines
-    .filter((line) => normalizeWhitespace(line).toLowerCase().includes(normalizedQuery))
-    .slice(0, 5);
-
-  if (matches.length === 0) {
-    return "No matches found for: " + query;
+  if (normalizedQuery.length < 2 || normalizedQuery.length > 200) {
+    return "Search query must contain 2 to 200 characters.";
   }
-
-  return matches
-    .map((m) => m.trim())
-    .filter((m) => m.length > 0)
-    .join("\n---\n");
+  const terms = normalizedQuery.match(/[\p{L}\p{N}]+/gu) || [];
+  const words = new Set(documentText.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  if (!terms.some((term) => words.has(term))) return `No passages matched "${query}". Try a broader search.`;
+  const chunks = chunkDocument(documentText);
+  const selected = selectRelevantChunks(chunks, query, 3);
+  if (!selected.length) return `No passages matched "${query}". Try a broader search.`;
+  return selected.map((chunk, index) => {
+    const lower = chunk.toLowerCase();
+    const terms = normalizedQuery.split(/\s+/).filter((term) => term.length > 2);
+    const first = Math.min(...terms.map((term) => {
+      const at = lower.indexOf(term);
+      return at < 0 ? chunk.length : at;
+    }));
+    const start = Math.max(0, first - 250);
+    return `Passage ${index + 1}: ${chunk.slice(start, start + 1800).trim()}`;
+  }).join("\n---\n");
 }
 
 export function getSection(
   sectionNumber: number,
   documentText: string
 ): string {
-  const sections = documentText.split(/\n(?=[0-9]+\.|\w+\.)/);
+  const sections = documentText.split(/\n(?=\s*\d+(?:\.\d+)*[.)]\s+)/);
 
   if (sectionNumber < 1 || sectionNumber > sections.length) {
     return `Section ${sectionNumber} not found. Document has ${sections.length} sections.`;
   }
 
-  return sections[sectionNumber - 1].substring(0, 2000);
+  return sections[sectionNumber - 1].substring(0, 3000);
 }
 
 export function listClauses(documentText: string): string {
@@ -55,15 +61,16 @@ export function listClauses(documentText: string): string {
   ];
 
   const normalizedText = documentText.toLowerCase();
-  const foundClauses = clausePatterns.filter((clause) =>
-    normalizedText.includes(clause)
-  );
+  const foundClauses = clausePatterns.filter((clause) => normalizedText.includes(clause));
 
   if (foundClauses.length === 0) {
     return "No standard clauses detected in document.";
   }
 
-  return "Found clauses: " + foundClauses.join(", ");
+  return foundClauses.map((clause) => {
+    const index = normalizedText.indexOf(clause);
+    return `${clause}: ${documentText.slice(Math.max(0, index - 80), index + 300).trim()}`;
+  }).join("\n---\n");
 }
 
 export function executeToolCall(
@@ -76,10 +83,14 @@ export function executeToolCall(
 
     switch (toolName) {
       case "search_document":
-        result = searchDocument(String(args.query || ""), documentText);
+        if (typeof args.query !== "string") return { toolName, result: "Missing or invalid query (string required)." };
+        result = searchDocument(args.query, documentText);
         break;
       case "get_section":
-        result = getSection(Number(args.section_number || 1), documentText);
+        if (!Number.isInteger(args.section_number) || Number(args.section_number) < 1) {
+          return { toolName, result: "Missing or invalid section_number (positive integer required)." };
+        }
+        result = getSection(Number(args.section_number), documentText);
         break;
       case "list_clauses":
         result = listClauses(documentText);

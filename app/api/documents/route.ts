@@ -8,6 +8,8 @@ export async function GET() {
       docs.map((d) => ({
         id: d.id,
         filename: d.originalName,
+        fileType: d.fileType,
+        fileSize: d.fileSize,
         uploadedAt: d.uploadedAt,
       }))
     );

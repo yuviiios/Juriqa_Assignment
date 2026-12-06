@@ -1,261 +1,187 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
-import * as pdfjsLib from "pdfjs-dist";
+import { useEffect, useRef, useState } from "react";
+import * as pdfjs from "pdfjs-dist";
 
-// Served from public/, kept in sync by the "sync-pdf-worker" npm script.
-pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
-interface PDFViewerProps {
-  documentId: string;
-  highlightText?: string;
+export interface CitationTarget {
+  text: string;
+  occurrence: number;
+  nonce: number;
 }
+type TextItem = { str: string; width: number; height: number; transform: number[]; hasEOL?: boolean };
+type Hit = { page: number; item: number; from: number; to: number };
 
-interface HighlightBox {
-  page: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export default function PDFViewer({ documentId, highlightText }: PDFViewerProps) {
-  const [pdfDoc, setPdfDoc] = useState<any>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
-  const [highlights, setHighlights] = useState<HighlightBox[]>([]);
-  const [scale, setScale] = useState(1.5);
-  const containerRef = useRef<HTMLDivElement>(null);
+export default function PDFViewer({ documentId, target }: { documentId: string; target?: CitationTarget | null }) {
+  const [pdf, setPdf] = useState<any>(null);
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageCount, setPageCount] = useState(0);
+  const [scale, setScale] = useState(1.2);
+  const [hits, setHits] = useState<Hit[][]>([]);
+  const [activeHit, setActiveHit] = useState(0);
+  const [status, setStatus] = useState("Loading document…");
+  const [error, setError] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const highlightCanvasRef = useRef<HTMLCanvasElement>(null);
-  const renderTaskRef = useRef<any>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const renderTask = useRef<any>(null);
+  const pageItems = useRef<Map<number, TextItem[]>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
-    let loaded: any = null;
-
-    async function loadPDF() {
-      try {
-        const response = await fetch(`/api/pdf/${documentId}`);
-        const arrayBuffer = await response.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        loaded = doc;
-        if (cancelled) {
-          doc.destroy();
-          return;
-        }
-        setPdfDoc(doc);
-        setTotalPages(doc.numPages);
-        setCurrentPage(1);
-      } catch (err) {
-        if (!cancelled) console.error("Failed to load PDF:", err);
-      }
-    }
-
-    loadPDF();
-
-    return () => {
-      cancelled = true;
-      loaded?.destroy();
-    };
+    let loaded: any;
+    setPdf(null); setHits([]); setError(""); setStatus("Loading document…");
+    pageItems.current.clear();
+    (async () => {
+      const response = await fetch(`/api/pdf/${documentId}`);
+      if (!response.ok) throw new Error("Could not open this PDF");
+      loaded = await pdfjs.getDocument({ data: await response.arrayBuffer() }).promise;
+      if (cancelled) { await loaded.destroy(); return; }
+      setPdf(loaded); setPageCount(loaded.numPages); setPageNumber(1); setStatus("");
+    })().catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not open PDF"); });
+    return () => { cancelled = true; renderTask.current?.cancel(); loaded?.destroy(); };
   }, [documentId]);
 
   useEffect(() => {
-    if (!pdfDoc) return;
-
+    if (!pdf || !target?.text) return;
     let cancelled = false;
-
-    async function renderPage() {
-      const page = await pdfDoc.getPage(currentPage);
-      if (cancelled) return;
-
-      const viewport = page.getViewport({ scale });
-
-      if (canvasRef.current) {
-        canvasRef.current.width = viewport.width;
-        canvasRef.current.height = viewport.height;
-
-        const context = canvasRef.current.getContext("2d");
-        if (context) {
-          // A canvas can only run one render() at a time. Page/scale changes
-          // land faster than a render completes, so drop the in-flight one.
-          renderTaskRef.current?.cancel();
-          const task = page.render({ canvasContext: context, viewport });
-          renderTaskRef.current = task;
-
-          try {
-            await task.promise;
-          } catch (err: any) {
-            if (err?.name === "RenderingCancelledException") return;
-            throw err;
-          } finally {
-            if (renderTaskRef.current === task) renderTaskRef.current = null;
-          }
-        }
-      }
-
-      if (cancelled) return;
-
-      if (highlightText) {
-        await findAndHighlightText(page, highlightText, viewport);
-      } else {
-        setHighlights([]);
-      }
-    }
-
-    renderPage().catch((err) => {
-      console.error("Failed to render page:", err);
-    });
-
-    return () => {
-      cancelled = true;
-      renderTaskRef.current?.cancel();
-    };
-  }, [pdfDoc, currentPage, scale, highlightText]);
-
-  async function findAndHighlightText(
-    page: any,
-    searchText: string,
-    viewport: any
-  ) {
-    const textContent = await page.getTextContent();
-    const items = textContent.items as Array<any>;
-
-    const normalizedSearch = searchText.toLowerCase().trim();
-    let pageText = "";
-    const positions: Array<{ start: number; end: number; item: any }> = [];
-
-    items.forEach((item) => {
-      const startPos = pageText.length;
-      if ("str" in item) {
-        pageText += item.str;
-        positions.push({
-          start: startPos,
-          end: pageText.length,
-          item,
+    setHits([]);
+    setStatus("Finding cited passage…");
+    (async () => {
+      let allText = "";
+      const spans: Array<{ page: number; item: number; start: number; end: number }> = [];
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+        if (cancelled) return;
+        const page = await pdf.getPage(pageNumber);
+        const content = await page.getTextContent();
+        const items = content.items.filter((item: any) => typeof item.str === "string") as TextItem[];
+        pageItems.current.set(pageNumber, items);
+        if (pageNumber > 1 && !allText.endsWith(" ")) allText += " ";
+        items.forEach((item, index) => {
+          const start = allText.length;
+          allText += item.str.normalize("NFKC");
+          spans.push({ page: pageNumber, item: index, start, end: allText.length });
+          if (item.hasEOL) allText += " ";
         });
+        if (pageNumber % 10 === 0) setStatus(`Searching page ${pageNumber} of ${pdf.numPages}…`);
       }
-    });
+      const normalized = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim();
+      const needle = normalized(target.text);
+      // A whitespace normalisation map is needed because text items and page
+      // breaks differ from pdf-parse's extracted layout.
+      let flat = "";
+      const offsets: number[] = [];
+      let pendingSpace = false;
+      for (let i = 0; i < allText.length; i++) {
+        if (/\s/.test(allText[i])) { pendingSpace = flat.length > 0; continue; }
+        if (pendingSpace) { flat += " "; offsets.push(i - 1); pendingSpace = false; }
+        flat += allText[i]; offsets.push(i);
+      }
+      function locate(haystack: string, search: string, indexMap: number[]) {
+        const found: Hit[][] = [];
+        let from = 0;
+        while (search) {
+          const at = haystack.indexOf(search, from);
+          if (at < 0) break;
+          const start = indexMap[at], end = indexMap[at + search.length - 1] + 1;
+          found.push(spans.filter((span) => span.start < end && span.end > start).map((span) => ({
+            page: span.page, item: span.item,
+            from: Math.max(0, start - span.start) / Math.max(1, span.end - span.start),
+            to: Math.min(1, (Math.min(span.end, end) - span.start) / Math.max(1, span.end - span.start)),
+          })));
+          from = at + 1;
+        }
+        return found;
+      }
+      let found = locate(flat, needle, offsets);
+      if (!found.length) {
+        // Some PDFs split a word across text items without a space. The quote
+        // was already verified against extraction, so retry without layout spaces.
+        const compact = flat.replace(/\s/g, "");
+        const compactOffsets = offsets.filter((_, index) => !/\s/.test(flat[index]));
+        found = locate(compact, needle.replace(/\s/g, ""), compactOffsets);
+      }
+      if (cancelled) return;
+      setHits(found);
+      const first = Math.min(target.occurrence || 0, Math.max(0, found.length - 1));
+      setActiveHit(first);
+      if (found[first]?.[0]) setPageNumber(found[first][0].page);
+      setStatus(found.length ? "" : "The citation is verified in extracted text, but its location could not be mapped to the PDF page.");
+    })().catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not locate citation"); });
+    return () => { cancelled = true; };
+  }, [pdf, target?.nonce, target?.text, target?.occurrence]);
 
-    const normalizedPageText = pageText.toLowerCase();
-    const matchIndex = normalizedPageText.indexOf(normalizedSearch);
+  useEffect(() => {
+    if (!pdf) return;
+    let cancelled = false;
+    (async () => {
+      const page = await pdf.getPage(pageNumber);
+      if (cancelled) return;
+      const viewport = page.getViewport({ scale });
+      const canvas = canvasRef.current, overlay = overlayRef.current;
+      if (!canvas || !overlay) return;
+      renderTask.current?.cancel();
+      canvas.width = overlay.width = Math.ceil(viewport.width);
+      canvas.height = overlay.height = Math.ceil(viewport.height);
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      const task = page.render({ canvasContext: context, viewport });
+      renderTask.current = task;
+      try { await task.promise; }
+      catch (err: any) { if (err?.name !== "RenderingCancelledException") throw err; return; }
+      if (cancelled) return;
+      const ctx = overlay.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      ctx.fillStyle = "rgba(224, 174, 39, .42)";
+      const items = pageItems.current.get(pageNumber) ||
+        (await page.getTextContent()).items.filter((item: any) => typeof item.str === "string") as TextItem[];
+      const boxes = (hits[activeHit] || []).filter((hit) => hit.page === pageNumber).map((hit) => {
+        const item = items[hit.item];
+        if (!item) return null;
+        const [x, baseline] = pdfjs.Util.applyTransform([item.transform[4], item.transform[5]], viewport.transform);
+        const width = item.width * scale;
+        const height = Math.max(8, item.height * scale);
+        const box = { x: x + width * hit.from, y: baseline - height, width: Math.max(2, width * (hit.to - hit.from)), height };
+        ctx.fillRect(box.x, box.y, box.width, box.height);
+        return box;
+      }).filter(Boolean) as Array<{ x: number; y: number; width: number; height: number }>;
+      if (boxes[0] && scrollerRef.current) {
+        scrollerRef.current.scrollTo({ top: Math.max(0, boxes[0].y - 110), behavior: "smooth" });
+      }
+    })().catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : "Could not render PDF"); });
+    return () => { cancelled = true; renderTask.current?.cancel(); };
+  }, [pdf, pageNumber, scale, hits, activeHit]);
 
-    if (matchIndex === -1) {
-      setHighlights([]);
-      drawHighlights([], viewport);
-      return;
-    }
-
-    // Every item the match overlaps, not just the one it starts in — a quote
-    // usually spans several text items.
-    const matchEnd = matchIndex + normalizedSearch.length;
-    const matchedItems = positions.filter(
-      (p) => p.start < matchEnd && p.end > matchIndex
-    );
-
-    const boxes: HighlightBox[] = matchedItems.map((p) => {
-      // transform[4]/[5] are PDF-space, y-up from the bottom-left. The viewport
-      // transform flips that into canvas space and applies the scale.
-      const [x, baselineY] = pdfjsLib.Util.applyTransform(
-        [p.item.transform[4], p.item.transform[5]],
-        viewport.transform
-      );
-      const height = p.item.height * scale;
-
-      return {
-        page: currentPage,
-        x,
-        y: baselineY - height,
-        width: p.item.width * scale,
-        height,
-      };
-    });
-
-    setHighlights(boxes);
-    drawHighlights(boxes, viewport);
+  function moveHit(step: number) {
+    if (!hits.length) return;
+    const next = (activeHit + step + hits.length) % hits.length;
+    setActiveHit(next);
+    if (hits[next]?.[0]) setPageNumber(hits[next][0].page);
   }
 
-  function drawHighlights(boxes: HighlightBox[], viewport: any) {
-    const canvas = highlightCanvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    ctx.fillStyle = "rgba(255, 255, 0, 0.3)";
-    boxes.forEach((box) => {
-      ctx.fillRect(box.x, box.y, box.width, box.height);
-    });
-  }
-
-  return (
-    <div className="flex flex-col h-full bg-white rounded-lg shadow">
-      <div className="flex items-center justify-between p-4 border-b border-gray-200">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-            disabled={currentPage === 1}
-            className="px-3 py-1 bg-gray-200 rounded disabled:opacity-50"
-          >
-            ← Prev
-          </button>
-          <span className="text-sm text-gray-600">
-            Page {currentPage} of {totalPages}
-          </span>
-          <button
-            onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
-            disabled={currentPage === totalPages}
-            className="px-3 py-1 bg-gray-200 rounded disabled:opacity-50"
-          >
-            Next →
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setScale(Math.max(0.5, scale - 0.2))}
-            className="px-2 py-1 bg-gray-200 rounded text-sm"
-          >
-            −
-          </button>
-          <span className="text-sm text-gray-600 w-12 text-center">
-            {Math.round(scale * 100)}%
-          </span>
-          <button
-            onClick={() => setScale(Math.min(3, scale + 0.2))}
-            className="px-2 py-1 bg-gray-200 rounded text-sm"
-          >
-            +
-          </button>
-        </div>
+  return <section className="reader">
+    <div className="reader-toolbar">
+      <div className="toolbar-group">
+        <button className="icon-button" onClick={() => setPageNumber(Math.max(1, pageNumber - 1))} disabled={pageNumber <= 1} aria-label="Previous page">‹</button>
+        <span>Page {pageNumber} / {pageCount || "—"}</span>
+        <button className="icon-button" onClick={() => setPageNumber(Math.min(pageCount, pageNumber + 1))} disabled={pageNumber >= pageCount} aria-label="Next page">›</button>
       </div>
-
-      <div
-        ref={containerRef}
-        className="flex-1 overflow-auto bg-gray-100 flex items-center justify-center relative"
-      >
-        {pdfDoc ? (
-          <div className="relative">
-            <canvas ref={canvasRef} className="bg-white shadow-lg" />
-            {/* Always mounted: findAndHighlightText draws through this ref in
-                the same pass that sets `highlights`, so it cannot be gated on
-                highlights being non-empty. */}
-            <canvas
-              ref={highlightCanvasRef}
-              className="absolute top-0 left-0 pointer-events-none"
-            />
-          </div>
-        ) : (
-          <div className="text-center">
-            <div className="w-12 h-12 border-4 border-gray-300 border-t-blue-600 rounded-full animate-spin mx-auto mb-3"></div>
-            <p className="text-gray-600">Loading PDF...</p>
-          </div>
-        )}
+      <div className="toolbar-group">
+        {hits.length > 0 && <><button className="icon-button" onClick={() => moveHit(-1)} aria-label="Previous citation match">←</button><span>{activeHit + 1}/{hits.length} matches</span><button className="icon-button" onClick={() => moveHit(1)} aria-label="Next citation match">→</button></>}
+        <button className="icon-button" onClick={() => setScale(Math.max(.6, scale - .2))} aria-label="Zoom out">−</button>
+        <span>{Math.round(scale * 100)}%</span>
+        <button className="icon-button" onClick={() => setScale(Math.min(2.4, scale + .2))} aria-label="Zoom in">+</button>
       </div>
     </div>
-  );
+    {status && <div className="reader-status" role="status">{status}</div>}
+    {error && <div className="error-banner" role="alert">{error}</div>}
+    <div className="reader-scroll" ref={scrollerRef}>
+      <div className="pdf-page">
+        <canvas ref={canvasRef} />
+        <canvas ref={overlayRef} className="pdf-highlight" />
+      </div>
+    </div>
+  </section>;
 }

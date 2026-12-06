@@ -1,108 +1,49 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { DocumentSummary } from "./ChatPanel";
 
-interface Document {
-  id: string;
-  filename: string;
-  uploadedAt: string;
-}
+export default function DocumentUpload({ onUpload }: { onUpload: (document: DocumentSummary) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [dragged, setDragged] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
 
-interface DocumentUploadProps {
-  onUpload: (doc: Document) => void;
-}
-
-export default function DocumentUpload({ onUpload }: DocumentUploadProps) {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const validTypes = ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
-    if (!validTypes.includes(file.type)) {
-      setError("Only PDF and DOCX files are accepted");
-      return;
-    }
-
-    setError(null);
-    setLoading(true);
-
-    const formData = new FormData();
-    formData.append("file", file);
-
+  async function upload(file?: File) {
+    if (!file || busy) return;
+    if (!/\.(pdf|docx)$/i.test(file.name)) { setError("Choose a PDF or DOCX file."); return; }
+    if (file.size > 50 * 1024 * 1024) { setError("File exceeds the 50 MB limit."); return; }
+    setError(""); setBusy(true);
     try {
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Upload failed");
-      }
-
-      const doc = await res.json();
-      onUpload(doc);
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch("/api/upload", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Upload failed");
+      onUpload(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload error");
+      setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
-      setLoading(false);
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
     }
   }
 
-  return (
-    <div className="bg-white rounded-lg shadow p-6">
-      <h2 className="text-xl font-semibold mb-4">📄 Upload Document</h2>
-
-      <div
-        className={`border-2 border-dashed rounded-lg p-8 text-center transition ${
-          loading
-            ? "border-blue-300 bg-blue-50"
-            : "border-gray-300 hover:border-gray-400"
-        }`}
-      >
-        <input
-          type="file"
-          accept=".pdf,.docx"
-          onChange={handleFileChange}
-          disabled={loading}
-          className="hidden"
-          id="file-input"
-        />
-        <label htmlFor="file-input" className="cursor-pointer block">
-          {loading ? (
-            <>
-              <div className="inline-block w-8 h-8 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin mb-2"></div>
-              <p className="text-blue-600 font-medium">Uploading...</p>
-            </>
-          ) : (
-            <>
-              <p className="text-2xl mb-2">📤</p>
-              <p className="text-gray-700 font-medium">
-                Drag and drop or click to upload
-              </p>
-              <p className="text-sm text-gray-500 mt-1">
-                PDF or DOCX (max 50MB)
-              </p>
-            </>
-          )}
-        </label>
-      </div>
-
-      {error && (
-        <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded">
-          <p className="text-red-800 font-semibold">Upload failed</p>
-          <p className="text-red-700 text-sm mt-1">{error}</p>
-          <button
-            onClick={() => setError(null)}
-            className="mt-2 text-sm text-red-600 hover:text-red-800 underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+  return <div className="upload-card">
+    <div className="upload-card-top"><span>NEW ANALYSIS</span><span>01 / 03</span></div>
+    <div className={`drop-zone ${dragged ? "dragged" : ""} ${busy ? "busy" : ""}`}
+      onDragOver={(event) => { event.preventDefault(); setDragged(true); }}
+      onDragLeave={() => setDragged(false)}
+      onDrop={(event) => { event.preventDefault(); setDragged(false); void upload(event.dataTransfer.files[0]); }}>
+      <input ref={inputRef} id="document-file" type="file" accept=".pdf,.docx" disabled={busy}
+        onChange={(event) => void upload(event.target.files?.[0])} />
+      <label htmlFor="document-file">
+        <span className="upload-icon">{busy ? "◌" : "↥"}</span>
+        <strong>{busy ? "Uploading and extracting text…" : dragged ? "Release to upload" : "Drop a contract here"}</strong>
+        <span>{busy ? "Large files can take a moment. Please keep this page open." : "or click to browse your files"}</span>
+      </label>
     </div>
-  );
+    <div className="upload-card-bottom"><span>PDF + DOCX</span><span>MAX 50 MB</span><span>TEXT-BASED FILES</span></div>
+    {error && <div className="error-banner" role="alert">{error}</div>}
+  </div>;
 }

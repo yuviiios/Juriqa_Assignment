@@ -4,16 +4,16 @@
   "private": true,
   "scripts": {
     "sync-pdf-worker": "node -e \"const fs=require('fs');const path=require('path');fs.mkdirSync('public',{recursive:true});fs.copyFileSync(require.resolve('pdfjs-dist/build/pdf.worker.min.mjs'),'public/pdf.worker.min.mjs')\"",
-    "dev": "npm run sync-pdf-worker && next dev",
-    "build": "npm run sync-pdf-worker && next build",
+    "dev": "npm run sync-pdf-worker && next dev --webpack",
+    "build": "npm run sync-pdf-worker && next build --webpack",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint app components lib --ext .ts,.tsx",
+    "test:unit": "tsc --target ES2020 --module commonjs --esModuleInterop --skipLibCheck --outDir .test-build lib/quoteVerification.ts lib/chunks.ts lib/agentTools.ts lib/comparison.ts && node --test tests/*.test.cjs"
   },
   "dependencies": {
     "groq-sdk": "^1.6.0",
     "mammoth": "^1.6.0",
     "next": "^16.3.7",
-    "pdf-parse": "^1.1.1",
     "pdfjs-dist": "^4.0.379",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

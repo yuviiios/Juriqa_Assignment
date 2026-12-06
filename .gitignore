@@ -4,7 +4,9 @@ node_modules/
 .env.*.local
 .DS_Store
 *.log
-data/uploads/
+data/
+*.tsbuildinfo
+.test-build/
 dist/
 build/
 .vercel

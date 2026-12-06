@@ -7,37 +7,41 @@ import { saveDocument } from "@/lib/storage";
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
-    const file = formData.get("file") as File;
+    const file = formData.get("file");
 
-    if (!file) {
+    if (!(file instanceof File)) {
       return NextResponse.json({ error: "No file provided" }, { status: 400 });
     }
 
-    const validTypes = [
-      "application/pdf",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ];
-    if (!validTypes.includes(file.type)) {
+    const fileType = file.name.toLowerCase().endsWith(".pdf") ? "pdf"
+      : file.name.toLowerCase().endsWith(".docx") ? "docx" : null;
+    if (!fileType) {
       return NextResponse.json(
         { error: "Only PDF and DOCX files are supported" },
         { status: 400 }
       );
     }
+    if (file.size > 50 * 1024 * 1024) {
+      return NextResponse.json({ error: "File exceeds the 50 MB limit" }, { status: 413 });
+    }
 
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
+    const validSignature = fileType === "pdf"
+      ? buffer.subarray(0, 5).toString() === "%PDF-"
+      : buffer.subarray(0, 2).toString() === "PK";
+    if (!validSignature) {
+      return NextResponse.json({ error: "This file does not appear to be a valid PDF or DOCX" }, { status: 400 });
+    }
     const id = randomUUID();
 
     let textContent: string;
-    let fileType: "pdf" | "docx";
 
     try {
-      if (file.type === "application/pdf") {
+      if (fileType === "pdf") {
         textContent = await extractTextFromPDF(buffer);
-        fileType = "pdf";
       } else {
         textContent = await extractTextFromDOCX(buffer);
-        fileType = "docx";
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Text extraction failed";
@@ -49,6 +53,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       id,
       filename: file.name,
+      fileType,
+      fileSize: buffer.length,
       uploadedAt: new Date().toISOString(),
     });
   } catch (err) {
