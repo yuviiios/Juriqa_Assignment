@@ -2,8 +2,8 @@ import { promises as fs } from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 
-// Point DATA_DIR at a persistent volume in production.
-const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), "data");
+// Railway provides this path when a persistent volume is attached.
+export const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(process.cwd(), "data");
 export const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 const METADATA_DIR = path.join(DATA_DIR, "metadata");
 const HISTORY_DIR = path.join(DATA_DIR, "history");
