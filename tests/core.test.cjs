@@ -32,6 +32,12 @@ test("comparison scans later clauses and identifies changed amounts", () => {
   const changes = compareDocuments(original, revised);
   assert.ok(changes.some((c) => c.type === "modified" && /100,000.*1,000,000/.test(c.description)));
   assert.ok(changes.some((c) => c.type === "added" && /Confidentiality/.test(c.section)));
+  const focused = compareDocuments(
+    "1. Liability\n\nThe liability cap is AED 100,000.",
+    "1. Liability\n\nThe liability cap is AED 1,000,000."
+  );
+  assert.equal(focused[0].section, "Liability");
+  assert.equal(focused[0].description, "The liability cap increases from AED 100,000 to AED 1,000,000.");
 });
 
 test("research tools reject malformed calls without crashing", () => {

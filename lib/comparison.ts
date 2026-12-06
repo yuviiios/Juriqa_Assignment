@@ -29,13 +29,15 @@ function units(text: string): Unit[] {
       if (current) result.push(current);
       return result;
     });
-  return pieces.map((piece) => {
+  let currentSection = "";
+  return pieces.map((piece, index) => {
     const value = piece.trim();
     const heading = value.match(/^(\d+(?:\.\d+)*[.)]?)\s+([^\n.]{2,80})/);
+    if (heading) currentSection = heading[2].trim();
     return {
       text: value,
       key: heading?.[1]?.replace(/[.)]$/, "") || "",
-      label: heading?.[2]?.trim() || value.slice(0, 54).replace(/\s+/g, " "),
+      label: currentSection || "Paragraph " + (index + 1),
       fingerprint: normalizeWhitespace(value).toLowerCase(),
       words: new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []),
     };
@@ -52,7 +54,7 @@ function significance(section: string, original = "", revised = "") {
   const title = section.toLowerCase();
   let score = /liability|indemn|termination|governing law|jurisdiction/.test(title) ? 8
     : /payment|fee|warranty|confidential|intellectual property|assignment/.test(title) ? 6 : 4;
-  const amounts = (text: string) => (text.match(/(?:AED|USD|EUR|GBP|INR|[$₹€£])\s*[\d,.]+/gi) || []).join("|");
+  const amounts = (text: string) => (text.match(/(?:AED|USD|EUR|GBP|INR|[$₹€£])\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/gi) || []).join("|");
   if (amounts(original) !== amounts(revised)) score += 2;
   else if ((original.match(/\b\d+[\d,.]*\b/g) || []).join("|") !==
            (revised.match(/\b\d+[\d,.]*\b/g) || []).join("|")) score += 1;
@@ -62,10 +64,15 @@ function significance(section: string, original = "", revised = "") {
 function description(type: Change["type"], section: string, original = "", revised = "") {
   if (type === "added") return `Adds the ${section} provision.`;
   if (type === "removed") return `Removes the ${section} provision.`;
-  const amounts = (text: string) => text.match(/(?:AED|USD|EUR|GBP|INR|[$₹€£])\s*[\d,.]+/gi) || [];
+  const amounts = (text: string) => text.match(/(?:AED|USD|EUR|GBP|INR|[$₹€£])\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/gi) || [];
   const before = amounts(original), after = amounts(revised);
   if (before.join("|") !== after.join("|") && before.length && after.length) {
-    return `Changes a stated amount in ${section} from ${before.join(", ")} to ${after.join(", ")}.`;
+    const amount = (value: string) => Number(value.replace(/[^\d.]/g, ""));
+    const direction = before.length === 1 && after.length === 1
+      ? amount(after[0]) > amount(before[0]) ? "increases" : amount(after[0]) < amount(before[0]) ? "decreases" : "changes"
+      : "changes";
+    const subject = /liability/i.test(section) ? "The liability cap" : `A stated amount in ${section}`;
+    return `${subject} ${direction} from ${before.join(", ")} to ${after.join(", ")}.`;
   }
   return `Revises the wording of ${section}. Review both passages for its legal effect.`;
 }
