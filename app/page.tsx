@@ -60,7 +60,7 @@ export default function Home() {
         <span className="brand-symbol">J<span>.</span></span>
         <span className="brand-name">JURIQA <small>CONTRACT INTELLIGENCE</small></span>
       </button>
-      <div className="header-right"><span className="header-dot" /> PRIVATE WORKSPACE <span className="header-divider" /> NO ACCOUNT REQUIRED</div>
+      <div className="header-right"><span className="header-dot" /> CONTRACT WORKSPACE <span className="header-divider" /> NO ACCOUNT REQUIRED</div>
     </header>
 
     {view === "library" ? <main className="library-page">

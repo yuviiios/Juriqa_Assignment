@@ -44,6 +44,8 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Storage and deployment
 
+Live demo: [Juriqa on Railway](https://juriqaassignment-production.up.railway.app/). This is a public, unauthenticated workspace. Visitors can view and delete uploaded documents, so use sample contracts only.
+
 `DATA_DIR` contains uploads, extracted text, metadata and chat history. The current filesystem store is intended for a single server instance. A stateless serverless deployment without persistent storage will lose documents and is not a supported production configuration.
 
 The Railway service deploys from `main` with one replica. Attach a persistent volume at `/app/data`; the app automatically uses Railway's `RAILWAY_VOLUME_MOUNT_PATH` when present. Configure `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` as service variables. Set the start command to `npx next start --hostname 0.0.0.0 --port $PORT` and the healthcheck path to `/api/health`. The healthcheck verifies that the mounted data directory is writable before a deployment becomes active. Generate a public domain only when you are ready for an unauthenticated demo.

@@ -44,6 +44,7 @@ export default function DocumentUpload({ onUpload }: { onUpload: (document: Docu
       </label>
     </div>
     <div className="upload-card-bottom"><span>PDF + DOCX</span><span>MAX 50 MB</span><span>TEXT-BASED FILES</span></div>
+    <p className="upload-disclosure">No account protection. On a public deployment, other visitors can access uploaded files. Use sample contracts.</p>
     {error && <div className="error-banner" role="alert">{error}</div>}
   </div>;
 }

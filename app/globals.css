@@ -51,6 +51,7 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 .drop-zone strong { font: normal 23px Georgia, serif; }
 .drop-zone label > span:last-child { color: #738587; font-size: 13px; }
 .upload-card-bottom { padding-top: 19px; gap: 10px; }
+.upload-disclosure { color: #6c8080; font-size: 11px; line-height: 1.5; margin: 15px 0 0; }
 .library-section { padding-top: 47px; }
 .section-heading { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 22px; }
 .section-heading h2 { font: normal clamp(29px, 3vw, 39px) Georgia, serif; margin: 9px 0 0; letter-spacing: -.035em; }
