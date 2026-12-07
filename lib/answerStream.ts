@@ -1,14 +1,14 @@
-import Groq from "groq-sdk";
+import type OpenAI from "openai";
 import { finalizeAnswer } from "./quoteVerification";
 
 type Source = { id: string; originalName: string; textContent: string };
 
 export async function answerStream(
   request: Request,
-  messages: Groq.Chat.ChatCompletionMessageParam[],
+  messages: OpenAI.Chat.ChatCompletionMessageParam[],
   sources: Source[],
   fullyRead: boolean,
-  client: Groq,
+  client: OpenAI,
   model: string
 ) {
   const completion = await client.chat.completions.create({

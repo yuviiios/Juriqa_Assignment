@@ -3,12 +3,12 @@ import { getDocument } from "@/lib/storage";
 import { finalizeAnswer } from "@/lib/quoteVerification";
 import { executeToolCall } from "@/lib/agentTools";
 import { getLLM, getModel } from "@/lib/llm";
-import Groq from "groq-sdk";
+import type OpenAI from "openai";
 
 const MAX_ROUNDS = 5;
 
 // Names must match the cases in executeToolCall.
-const AGENT_TOOLS: Groq.Chat.ChatCompletionTool[] = [
+const AGENT_TOOLS: OpenAI.Chat.ChatCompletionTool[] = [
   {
     type: "function",
     function: {
@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
     }
 
     const encoder = new TextEncoder();
-    const groq = getLLM();
+    const client = getLLM();
 
     const customStream = new ReadableStream({
       async start(controller) {
@@ -93,7 +93,7 @@ When answering questions:
 
 You have a maximum of ${MAX_ROUNDS} research rounds. Use them wisely.`;
 
-          const messages: any[] = [
+          const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
             { role: "system", content: systemPrompt },
             { role: "user", content: question },
           ];
@@ -108,7 +108,7 @@ You have a maximum of ${MAX_ROUNDS} research rounds. Use them wisely.`;
           let answered = false;
 
           for (let round = 0; round < MAX_ROUNDS && !answered && !request.signal.aborted; round++) {
-            const response = await groq.chat.completions.create({
+            const response = await client.chat.completions.create({
               model: getModel(),
               max_tokens: 2048,
               messages,
@@ -133,7 +133,8 @@ You have a maximum of ${MAX_ROUNDS} research rounds. Use them wisely.`;
             messages.push(message);
 
             for (const call of toolCalls) {
-              const toolName = typeof call.function?.name === "string" ? call.function.name.toLowerCase() : "";
+              const fn = call.type === "function" ? call.function : undefined;
+              const toolName = typeof fn?.name === "string" ? fn.name.toLowerCase() : "";
 
               controller.enqueue(
                 encoder.encode(
@@ -149,8 +150,8 @@ You have a maximum of ${MAX_ROUNDS} research rounds. Use them wisely.`;
               let args: Record<string, unknown> = {};
               let parseError = "";
               try {
-                args = call.function.arguments
-                  ? JSON.parse(call.function.arguments)
+                args = fn?.arguments
+                  ? JSON.parse(fn.arguments)
                   : {};
                 if (!args || typeof args !== "object" || Array.isArray(args)) {
                   parseError = "arguments must be an object";
@@ -183,7 +184,7 @@ You have a maximum of ${MAX_ROUNDS} research rounds. Use them wisely.`;
                   "Research budget reached. Do not call any more tools. Answer now using what you have gathered, with [QUOTE] tags.",
               });
 
-              const final = await groq.chat.completions.create({
+              const final = await client.chat.completions.create({
                 model: getModel(),
                 max_tokens: 2048,
                 messages,

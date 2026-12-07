@@ -13,7 +13,7 @@ Upload a text-based PDF or DOCX contract, ask questions, and open the passages b
 
 ## Run locally
 
-Requires Node.js 20+.
+Requires Node.js 22 or later. Railway uses the version in `.node-version`.
 
 ```bash
 npm ci
@@ -31,7 +31,15 @@ LLM_MODEL=openai/gpt-oss-20b
 DATA_DIR=./data
 ```
 
-`GROQ_API_KEY` remains accepted as a fallback. API keys belong only in environment variables; `.env.local` is ignored by Git.
+For Google Gemini, set the three `LLM_*` variables together. Use a key from [Google AI Studio](https://aistudio.google.com/apikey).
+
+```env
+LLM_API_KEY=your_gemini_api_key_here
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL=gemini-3.5-flash-lite
+```
+
+`LLM_MODEL` selects one model for the deployment. Choose a Gemini text model that supports function calling for Research mode, such as [Gemini 3.5 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite). `GROQ_API_KEY` is a fallback for the Groq endpoint. Store keys in Railway service variables or a local `.env.local` file, which Git ignores.
 
 ```bash
 npm run test:unit

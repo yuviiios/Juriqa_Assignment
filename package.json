@@ -8,12 +8,12 @@
     "build": "npm run sync-pdf-worker && next build --webpack",
     "start": "next start",
     "lint": "eslint app components lib --ext .ts,.tsx",
-    "test:unit": "tsc --target ES2020 --module commonjs --esModuleInterop --skipLibCheck --outDir .test-build lib/quoteVerification.ts lib/chunks.ts lib/agentTools.ts lib/comparison.ts && node --test tests/*.test.cjs"
+    "test:unit": "tsc --target ES2020 --module commonjs --esModuleInterop --skipLibCheck --outDir .test-build lib/quoteVerification.ts lib/chunks.ts lib/agentTools.ts lib/comparison.ts lib/llm.ts && node --test tests/*.test.cjs"
   },
   "dependencies": {
-    "groq-sdk": "^1.6.0",
     "mammoth": "^1.6.0",
     "next": "^16.5.0",
+    "openai": "^7.71.0",
     "pdfjs-dist": "^4.0.379",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
