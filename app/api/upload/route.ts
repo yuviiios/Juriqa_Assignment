@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { extractTextFromPDF } from "@/lib/pdfExtract";
 import { extractTextFromDOCX } from "@/lib/docxExtract";
 import { saveDocument } from "@/lib/storage";
+import { newSession, sessionId, setSession } from "@/lib/session";
 
 export async function POST(request: NextRequest) {
   try {
@@ -48,15 +49,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: msg }, { status: 400 });
     }
 
-    await saveDocument(id, buffer, file.name, fileType, textContent);
+    const current = sessionId(request);
+    const ownerId = current || newSession();
+    await saveDocument(id, buffer, file.name, fileType, textContent, ownerId);
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       id,
       filename: file.name,
       fileType,
       fileSize: buffer.length,
       uploadedAt: new Date().toISOString(),
     });
+    return current ? response : setSession(response, ownerId);
   } catch (err) {
     console.error("Upload error:", err);
     return NextResponse.json(

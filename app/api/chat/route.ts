@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDocument } from "@/lib/storage";
+import { sessionId } from "@/lib/session";
 import { chunkDocument, selectRelevantChunks } from "@/lib/chunks";
 import { getLLM, getModel } from "@/lib/llm";
 import { answerStream } from "@/lib/answerStream";
@@ -11,7 +12,7 @@ export async function POST(request: NextRequest) {
         !question.trim() || question.length > 4000) {
       return NextResponse.json({ error: "Select a document and enter a question (up to 4,000 characters)" }, { status: 400 });
     }
-    const doc = await getDocument(documentId);
+    const doc = await getDocument(documentId, sessionId(request));
     if (!doc) return NextResponse.json({ error: "Document not found" }, { status: 404 });
     const chunks = chunkDocument(doc.textContent);
     const selected = selectRelevantChunks(chunks, question, 5);

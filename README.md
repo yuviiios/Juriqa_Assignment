@@ -52,7 +52,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Storage and deployment
 
-Live demo: [Juriqa on Railway](https://juriqaassignment-production.up.railway.app/). This is a public, unauthenticated workspace. Visitors can view and delete uploaded documents, so use sample contracts only.
+Live demo: [Juriqa on Railway](https://juriqaassignment-production.up.railway.app/). Each browser receives a private session cookie, and document listing, reading, chat, comparison, history, and deletion require that session. Files remain on the Railway volume, not on the visitor's device. Clearing cookies loses access; there is no account recovery. Use sample contracts for the public demo.
 
 `DATA_DIR` contains uploads, extracted text, metadata and chat history. The current filesystem store is intended for a single server instance. A stateless serverless deployment without persistent storage will lose documents and is not a supported production configuration.
 
@@ -76,4 +76,4 @@ I chose agentic research because it gives the model a way to look beyond the ini
 - DOCX is displayed as extracted text, so the original Word formatting is available only in the downloaded file.
 - Retrieval may miss a relevant passage in a large document. A partial review is never presented as an exhaustive absence finding.
 - Paragraph comparison covers the full extracted text, but its priority score and descriptions are **heuristics**, not legal judgments. Reworded clauses need human review.
-- This build has no account isolation. Use a private, access-controlled deployment if contracts are sensitive.
+- Anonymous browser sessions isolate documents, but this is not a full account system. Use an access-controlled deployment if contracts are sensitive. Documents uploaded before session isolation are hidden and cannot be accessed through the app.

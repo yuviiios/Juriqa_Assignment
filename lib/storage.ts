@@ -16,6 +16,7 @@ export interface DocumentMetadata {
   fileType: "pdf" | "docx";
   textContent: string;
   fileSize: number;
+  ownerId: string;
 }
 
 async function ensureDirs() {
@@ -35,7 +36,8 @@ export async function saveDocument(
   buffer: Buffer,
   originalName: string,
   fileType: "pdf" | "docx",
-  textContent: string
+  textContent: string,
+  ownerId: string
 ): Promise<void> {
   await ensureDirs();
 
@@ -52,24 +54,26 @@ export async function saveDocument(
     fileType,
     textContent,
     fileSize: buffer.length,
+    ownerId,
   };
 
   const metaPath = path.join(METADATA_DIR, `${id}.json`);
   await fs.writeFile(metaPath, JSON.stringify(metadata, null, 2));
 }
 
-export async function getDocument(id: string): Promise<DocumentMetadata | null> {
-  if (!validId(id)) return null;
+export async function getDocument(id: string, ownerId: string | null): Promise<DocumentMetadata | null> {
+  if (!validId(id) || !ownerId) return null;
   try {
     const metaPath = path.join(METADATA_DIR, `${id}.json`);
     const data = await fs.readFile(metaPath, "utf-8");
-    return JSON.parse(data);
+    const doc: DocumentMetadata = JSON.parse(data);
+    return doc.ownerId === ownerId ? doc : null;
   } catch {
     return null;
   }
 }
 
-export async function listDocuments(): Promise<DocumentMetadata[]> {
+export async function listDocuments(ownerId: string): Promise<DocumentMetadata[]> {
   await ensureDirs();
 
   try {
@@ -80,7 +84,8 @@ export async function listDocuments(): Promise<DocumentMetadata[]> {
       if (file.endsWith(".json")) {
         try {
           const data = await fs.readFile(path.join(METADATA_DIR, file), "utf-8");
-          docs.push(JSON.parse(data));
+          const doc: DocumentMetadata = JSON.parse(data);
+          if (doc.ownerId === ownerId) docs.push(doc);
         } catch (error) {
           console.error("Skipping unreadable document metadata:", file, error);
         }
@@ -96,10 +101,10 @@ export async function listDocuments(): Promise<DocumentMetadata[]> {
   }
 }
 
-export async function deleteDocument(id: string): Promise<void> {
+export async function deleteDocument(id: string, ownerId: string | null): Promise<void> {
   if (!validId(id)) throw new Error("Invalid document ID");
   const metaPath = path.join(METADATA_DIR, `${id}.json`);
-  const meta = await getDocument(id);
+  const meta = await getDocument(id, ownerId);
 
   if (meta) {
     const filepath = path.join(UPLOADS_DIR, path.basename(meta.filename));
@@ -122,8 +127,8 @@ export interface SavedMessage {
   incomplete?: boolean;
 }
 
-export async function getHistory(id: string): Promise<SavedMessage[]> {
-  if (!validId(id) || !(await getDocument(id))) return [];
+export async function getHistory(id: string, ownerId: string | null): Promise<SavedMessage[]> {
+  if (!validId(id) || !(await getDocument(id, ownerId))) return [];
   try {
     const data = await fs.readFile(path.join(HISTORY_DIR, `${id}.json`), "utf-8");
     const parsed: unknown = JSON.parse(data);
@@ -133,8 +138,8 @@ export async function getHistory(id: string): Promise<SavedMessage[]> {
   }
 }
 
-export async function saveHistory(id: string, messages: SavedMessage[]): Promise<void> {
-  if (!validId(id) || !(await getDocument(id))) throw new Error("Document not found");
+export async function saveHistory(id: string, messages: SavedMessage[], ownerId: string | null): Promise<void> {
+  if (!validId(id) || !(await getDocument(id, ownerId))) throw new Error("Document not found");
   await ensureDirs();
   const file = path.join(HISTORY_DIR, `${id}.json`);
   const next = `${file}.${randomUUID()}.tmp`;

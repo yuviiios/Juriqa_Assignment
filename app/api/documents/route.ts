@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listDocuments, deleteDocument } from "@/lib/storage";
+import { newSession, sessionId, setSession } from "@/lib/session";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const docs = await listDocuments();
-    return NextResponse.json(
+    const current = sessionId(request);
+    const ownerId = current || newSession();
+    const docs = await listDocuments(ownerId);
+    const response = NextResponse.json(
       docs.map((d) => ({
         id: d.id,
         filename: d.originalName,
@@ -13,6 +16,8 @@ export async function GET() {
         uploadedAt: d.uploadedAt,
       }))
     );
+    response.headers.set("Cache-Control", "private, no-store");
+    return current ? response : setSession(response, ownerId);
   } catch (err) {
     console.error("List error:", err);
     return NextResponse.json(
@@ -34,7 +39,7 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    await deleteDocument(id);
+    await deleteDocument(id, sessionId(request));
 
     return NextResponse.json({ success: true });
   } catch (err) {

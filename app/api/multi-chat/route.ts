@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDocument } from "@/lib/storage";
+import { sessionId } from "@/lib/session";
 import { chunkDocument, selectRelevantChunks } from "@/lib/chunks";
 import { getLLM, getModel } from "@/lib/llm";
 import { answerStream } from "@/lib/answerStream";
@@ -13,7 +14,8 @@ export async function POST(request: NextRequest) {
         typeof question !== "string" || !question.trim() || question.length > 4000) {
       return NextResponse.json({ error: "Select 2 to 4 different documents and enter a question" }, { status: 400 });
     }
-    const docs = await Promise.all(documentIds.map((id: string) => getDocument(id)));
+    const ownerId = sessionId(request);
+    const docs = await Promise.all(documentIds.map((id: string) => getDocument(id, ownerId)));
     if (docs.some((doc) => !doc)) {
       return NextResponse.json({ error: "One or more documents were not found" }, { status: 404 });
     }

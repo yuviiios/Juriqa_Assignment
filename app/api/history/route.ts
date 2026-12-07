@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDocument, getHistory, saveHistory, SavedMessage } from "@/lib/storage";
 import { verifyQuote } from "@/lib/quoteVerification";
+import { sessionId } from "@/lib/session";
 
 export async function GET(request: NextRequest) {
   const id = new URL(request.url).searchParams.get("documentId") || "";
-  if (!(await getDocument(id))) {
+  if (!(await getDocument(id, sessionId(request)))) {
     return NextResponse.json({ error: "Document not found" }, { status: 404 });
   }
-  return NextResponse.json({ messages: await getHistory(id) });
+  return NextResponse.json({ messages: await getHistory(id, sessionId(request)) });
 }
 
 export async function PUT(request: NextRequest) {
@@ -15,7 +16,8 @@ export async function PUT(request: NextRequest) {
     const body = await request.json();
     const id = body.documentId;
     const messages: unknown = body.messages;
-    const document = typeof id === "string" ? await getDocument(id) : null;
+    const ownerId = sessionId(request);
+    const document = typeof id === "string" ? await getDocument(id, ownerId) : null;
     if (!document) {
       return NextResponse.json({ error: "Document not found" }, { status: 404 });
     }
@@ -28,7 +30,7 @@ export async function PUT(request: NextRequest) {
             typeof q.text === "string" && verifyQuote(q.text, document.textContent)))))) {
       return NextResponse.json({ error: "Invalid chat history" }, { status: 400 });
     }
-    await saveHistory(id, messages);
+    await saveHistory(id, messages, ownerId);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("History save failed:", error);

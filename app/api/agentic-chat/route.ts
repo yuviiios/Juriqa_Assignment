@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDocument } from "@/lib/storage";
+import { sessionId } from "@/lib/session";
 import { finalizeAnswer } from "@/lib/quoteVerification";
 import { executeToolCall } from "@/lib/agentTools";
 import { getLLM, getModel } from "@/lib/llm";
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const doc = await getDocument(documentId);
+    const doc = await getDocument(documentId, sessionId(request));
     if (!doc) {
       return NextResponse.json(
         { error: "Document not found" },

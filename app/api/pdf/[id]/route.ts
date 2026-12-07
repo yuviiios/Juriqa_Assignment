@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDocument, UPLOADS_DIR } from "@/lib/storage";
+import { sessionId } from "@/lib/session";
 import { promises as fs } from "fs";
 import path from "path";
 
@@ -9,7 +10,7 @@ export async function GET(
 ) {
   const { id } = await params;
   try {
-    const doc = await getDocument(id);
+    const doc = await getDocument(id, sessionId(request));
     if (!doc) {
       return NextResponse.json(
         { error: "Document not found" },
