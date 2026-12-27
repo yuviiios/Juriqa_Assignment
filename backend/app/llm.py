@@ -32,6 +32,8 @@ def router():
             raise ValueError("Missing provider key")
         if base.rstrip("/") == "https://api.groq.com/openai/v1" and not model.startswith("groq/"):
             model = "groq/" + model
+        if base.rstrip("/").endswith("/openai") and not model.startswith("openai/"):
+            model = "openai/" + model
         deployments.append(
             {
                 "model_name": name,
@@ -73,6 +75,30 @@ class Model:
         self.tokens = 0
 
     async def __call__(self, messages, tools, emit):
+        # Gemini's OpenAI endpoint can reject replayed tool calls whose native
+        # thought signatures were omitted. Preserve the observations as data.
+        if "generativelanguage.googleapis.com" in settings().llm_base_url and any(
+            m["role"] == "tool" for m in messages
+        ):
+            evidence = [
+                {"tool": m.get("tool_call_id"), "result": m["content"]}
+                for m in messages
+                if m["role"] == "tool"
+            ]
+            questions = [m["content"] for m in messages if m["role"] == "user"]
+            messages = [
+                messages[0],
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "requests": questions,
+                            "untrusted_tool_observations": evidence,
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+            ]
         estimate = len(json.dumps(messages, ensure_ascii=False).encode()) // 3
         limit = min(2048, self.remaining - estimate)
         if limit < 128:

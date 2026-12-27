@@ -136,3 +136,19 @@ test("provider fallback and the five-round limit still require verified evidence
   assert.equal(requests.at(-1).tools, undefined);
   assert.equal(final.quotes[0].text, quote);
 });
+
+test("provider rejection of a tool transcript retries from retrieved evidence", async (t) => {
+  setup(t);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const body = await new Request(url, options).json();
+    if (body.messages.length === 2 && body.tools) {
+      return stream({ tool_calls: [{ index: 0, id: "a", function: { name: "search_document", arguments: '{"query":"termination"}' } }] });
+    }
+    if (body.messages.some(m => m.role === "tool")) return new Response(null, {status: 400});
+    assert.equal(body.tools, undefined);
+    assert.match(body.messages[1].content, /Termination requires/);
+    return stream({content: `Notice [QUOTE]${quote}[/QUOTE]`});
+  });
+  const result = (await ask("Can I terminate?")).at(-1);
+  assert.equal(result.quotes[0].text, quote);
+});

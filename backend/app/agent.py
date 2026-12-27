@@ -171,7 +171,31 @@ def build_graph(model, verify=None):
                 ],
             }
         else:
-            response = await model(state["messages"], SCHEMAS, None)
+            try:
+                response = await model(state["messages"], SCHEMAS, None)
+            except Exception:
+                if not state["evidence"]:
+                    raise
+                progress(
+                    "Writing from evidence",
+                    "The model could not continue planning. Using retrieved passages.",
+                )
+                return {"rounds": state["rounds"] + 1}
+        if not response.get("tool_calls") and not state["rounds"] and not state["evidence"]:
+            progress("Searching the contract", "Retrieving evidence for the original question.")
+            response = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "initial_search",
+                        "type": "function",
+                        "function": {
+                            "name": "search_contract",
+                            "arguments": json.dumps({"query": state["question"][:200]}),
+                        },
+                    }
+                ],
+            }
         if not response.get("tool_calls"):
             return {"rounds": state["rounds"] + 1}
         calls = response["tool_calls"][:12]
@@ -179,7 +203,10 @@ def build_graph(model, verify=None):
             fn = call.get("function") or {}
             call["id"] = call.get("id") or f"round_{state['rounds']}_call_{i}"
             call["type"] = "function"
-            call["function"] = {"name": fn.get("name") or "invalid", "arguments": fn.get("arguments") or "{}"}
+            call["function"] = {
+                "name": fn.get("name") or "invalid",
+                "arguments": fn.get("arguments") or "{}",
+            }
         response["tool_calls"] = calls
         return {"messages": state["messages"] + [response], "rounds": state["rounds"] + 1}
 

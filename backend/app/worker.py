@@ -64,7 +64,7 @@ def run_once():
     return True
 
 
-if __name__ == "__main__":
+def run_forever():
     while True:
         try:
             if not run_once():
@@ -72,3 +72,7 @@ if __name__ == "__main__":
         except Exception as exc:  # noqa: BLE001 - keep the worker alive across database restarts
             logger.error("Worker unavailable (%s)", type(exc).__name__)
             time.sleep(5)
+
+
+if __name__ == "__main__":
+    run_forever()

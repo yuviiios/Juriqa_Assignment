@@ -49,3 +49,36 @@ def test_provider_router(monkeypatch):
     response = asyncio.run(Model()([{"role": "user", "content": "question"}], None, None))
     assert response["content"] == "ok"
     llm.router.cache_clear()
+
+
+def test_gemini_uses_compatible_transcript(client, monkeypatch):
+    from litellm import ModelResponse
+
+    monkeypatch.setenv("LLM_API_KEY", "test")
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
+    from app.config import settings
+
+    settings.cache_clear()
+    llm.router.cache_clear()
+    router = llm.router()
+    assert router.model_list[0]["litellm_params"]["model"] == "openai/gemini-3.5-flash-lite"
+
+    async def complete(**kwargs):
+        assert [m["role"] for m in kwargs["messages"]] == ["system", "user"]
+        assert "30 days" in kwargs["messages"][1]["content"]
+        return ModelResponse(choices=[{"message": {"role": "assistant", "content": "ok"}}])
+
+    monkeypatch.setattr(router, "acompletion", complete)
+    asyncio.run(
+        Model()(
+            [
+                {"role": "system", "content": "research"},
+                {"role": "user", "content": "payment?"},
+                {"role": "tool", "tool_call_id": "test", "content": "30 days"},
+            ],
+            None,
+            None,
+        )
+    )
+    llm.router.cache_clear()

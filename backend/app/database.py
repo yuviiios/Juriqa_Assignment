@@ -25,7 +25,8 @@ class Document(Base):
 
 @lru_cache
 def engine():
-    return create_engine(settings().database_url, pool_pre_ping=True, hide_parameters=True)
+    url = settings().database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
 def owned(db: Session, owner: str, doc_id: str, *, lock=False):

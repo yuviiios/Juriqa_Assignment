@@ -12,4 +12,4 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 RUN mkdir -p /srv/data && chown -R nobody /srv/data /srv/models /srv/tokenizers
 USER nobody
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["python", "-m", "app.serve"]

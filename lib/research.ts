@@ -120,6 +120,7 @@ export async function runResearch(
     { role: "user", content: query },
   ];
   const execute = researchTools(doc, topK, providers[0].client, signal, step);
+  const observations: string[] = [];
   let providerIndex = 0;
   for (let round = 0; round <= MAX_ROUNDS; round++) {
     signal.throwIfAborted();
@@ -134,11 +135,22 @@ export async function runResearch(
     try {
       turn = await researchCompletion(provider, messages, allowTools, send, signal);
     } catch (error) {
-      if (signal.aborted || providerIndex + 1 >= providers.length) throw error;
+      if (signal.aborted) throw error;
       send({ resetDraft: true });
-      step("Switching models", "The primary model was unavailable. Retrying this step.");
-      providerIndex++;
-      turn = await researchCompletion(providers[providerIndex], messages, allowTools, send, signal);
+      if (providerIndex + 1 < providers.length) {
+        step("Switching models", "The primary model was unavailable. Retrying this step.");
+        providerIndex++;
+        turn = await researchCompletion(providers[providerIndex], messages, allowTools, send, signal);
+      } else if (observations.length) {
+        // Some compatible endpoints reject assistant/tool messages on the second turn.
+        step("Writing from retrieved passages", "Retrying the answer with the evidence already collected.");
+        turn = await researchCompletion(provider, [
+          messages[0],
+          { role: "user", content: JSON.stringify({ question: query, evidence: observations }) },
+        ], false, send, signal);
+      } else {
+        throw error;
+      }
     }
 
     if (!turn.calls.length || !allowTools) {
@@ -158,6 +170,7 @@ export async function runResearch(
     for (const call of turn.calls) {
       signal.throwIfAborted();
       const content = await execute(call);
+      observations.push(content);
       messages.push({ role: "tool", tool_call_id: call.id, content });
     }
   }
