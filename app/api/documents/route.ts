@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listDocuments, deleteDocument } from "@/lib/storage";
 import { newSession, sessionId, setSession } from "@/lib/session";
+import { pythonEnabled, backendRequest } from "@/lib/aiClient";
+import { getDocument } from "@/lib/storage";
 
 export async function GET(request: NextRequest) {
   try {
@@ -39,7 +41,11 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    await deleteDocument(id, sessionId(request));
+    const owner = sessionId(request);
+    const doc = await getDocument(id, owner);
+    if (!doc) return NextResponse.json({ error: "Document not found" }, { status: 404 });
+    if (pythonEnabled()) await backendRequest(doc.ownerId, `/v1/documents/${id}/index`, { method: "DELETE" });
+    await deleteDocument(id, owner);
 
     return NextResponse.json({ success: true });
   } catch (err) {

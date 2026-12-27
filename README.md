@@ -7,11 +7,56 @@ Upload a text-based PDF or DOCX contract, ask questions, and open the passages b
 - **Library:** PDF/DOCX upload, extraction, scanned/empty document rejection, open, download, and delete. The UI shows an explicit processing state.
 - **Grounded chat:** Answers stream as drafts, then the server verifies every model-supplied quote against the correct document. Unsupported quotes invalidate the final answer. Stop retains the generated draft and labels it as unverified. Chat history is saved per document.
 - **Citation navigation:** Clicking a verified quote opens its document. PDF text items are searched across all pages; multi-line and page-spanning matches highlight on each affected page, and repeated matches can be cycled. DOCX citations highlight in an extracted-text reader.
-- **Large documents:** Text is split into overlapping chunks. Query terms rank the passages sent to standard chat; partial review is disclosed. Agentic research can search the full document in up to five tool rounds.
+- **Large documents:** Text is split into overlapping chunks. Query terms rank the passages sent to standard chat. Research can search the full document using keyword or semantic ranking in up to five tool rounds.
 - **Multiple documents:** Ask one comparative question across two to four files. Each quote is checked against its named source.
 - **Version comparison:** Compare every extracted paragraph of two documents. The view shows additions, removals, revisions, changed amounts, and a rule-based priority score with filtering and sorting.
 
-## Run locally
+## Run the full platform
+
+Docker Compose runs the existing Next.js interface, a private FastAPI service, an indexing worker, PostgreSQL and Qdrant. Create a root `.env` with a random `SERVICE_KEY` of at least 32 characters, a URL-safe `POSTGRES_PASSWORD` and your approved `LLM_API_KEY`. The default provider is Groq. Set `LLM_BASE_URL` and `LLM_MODEL` for a different provider. Use the same service key on the gateway and API. Keep the database, vector store and API on a private network.
+
+```bash
+docker compose up --build --wait
+```
+
+Open [Juriqa](http://localhost:3000). The image build downloads local embedding, BM25 and reranking assets. The API applies Alembic migrations at startup. The worker indexes uploads asynchronously. Pending documents use keyword search. Only the frontend binds a host port. For an external deployment, terminate TLS at the reverse proxy and disable buffering for the chat routes.
+
+### Research and confidentiality
+
+The gateway checks ownership and derives a hashed session scope. FastAPI stores canonical extracted text and conversation turns in PostgreSQL. Qdrant stores dense and sparse vectors, passage IDs and scope metadata. Each search filters by owner, document and version. Local FastEmbed ONNX models run BGE embeddings and a MiniLM cross-encoder on CPU. Hybrid retrieval uses BM25 and reciprocal rank fusion, then combines the reranker and retrieval ranks.
+
+Ask starts with retrieval. Research and multi-document chat let LangGraph choose tools, inspect evidence and retry within five rounds and twelve calls. Follow-ups use up to four verified turns. LiteLLM routes model calls and supports an explicitly configured fallback. A bounded process-local cache stores verified results for one hour. The model receives selected excerpts with pattern-based masking. Configure providers authorized to handle the underlying contract data. Masking and injection screening are heuristic.
+
+The verifier checks each claim's citations against retrieved passages, document identity, exact text and numeric facts. A separate model call checks support. Next.js verifies the final quotes again. Confidence is a heuristic based on evidence coverage and retries. It is uncalibrated. Research steps show actual actions and outcomes. The authenticated `/metrics` endpoint exposes counts and timing. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces.
+
+To enable web background, set `ENABLE_WEB_SEARCH=true` and `TAVILY_API_KEY` and select the checkbox. Only fixed public topic and jurisdiction terms reach Tavily. Supported jurisdictions include UAE, UK and India. Results appear independently of the contract answer.
+
+### Migration and recovery
+
+Back up the original upload volume and PostgreSQL before rollout. Keep the existing Next.js data volume mounted at `/app/data`. Existing documents register on first history access or chat. To queue all owned documents in advance, run `docker compose exec frontend node scripts/reindex.cjs`. Repeating the command is safe. Legacy history remains readable from the original volume. New turns are server-managed. Keep a single frontend replica while using filesystem storage.
+
+Compose selects `AI_BACKEND=python`. For rollback, set `AI_BACKEND=typescript` in the Next.js environment and restart the frontend. Python conversation history is available again when Python mode resumes. Preserve the original files, database and vector volumes. Deleting a document in Python mode revokes access and clears its conversation data, then the worker removes its vectors.
+
+### Validation and release
+
+```bash
+npm run test:unit
+npm run lint
+npm run build
+cd backend
+uv sync --locked --python 3.12
+uv run pytest -q
+uv run python -m evals.benchmark --local-models
+cd ..
+npx playwright install chromium
+npm run test:e2e
+```
+
+The browser suite uses a local simulated model. The synthetic benchmark covers 50 queries across 25 provisions. The measured Recall@5 was 0.54 for keyword search and 1.00 for dense, hybrid and reranked retrieval. Reranked mean reciprocal rank was 0.886. These results measure passage retrieval on the included fixture.
+
+GitHub Actions tests pushes and pull requests. Successful main builds publish commit-tagged images to GHCR. Configure separate staging and production environments with `DEPLOY_HOST`, `DEPLOY_KEY` and `KNOWN_HOSTS`. Each host needs Docker Compose, registry access, and a `~/juriqa/.env` file. Configure production reviewers in GitHub. The deployment script checks service readiness and records the release tag. To roll back, redeploy the previous image pair with the corresponding Compose file.
+
+## Run the standalone TypeScript version
 
 Requires Node.js 22 or later. Railway uses the version in `.node-version`.
 
@@ -66,9 +111,21 @@ The model returns exact quotes in `[QUOTE]...[/QUOTE]` tags. Multi-document answ
 
 PDF citation placement is computed again from PDF.js text items in the viewer. The renderer and extractor can disagree on layout, so in unusual PDFs a verified quote may be shown with a location warning instead of a false highlight.
 
-## Part C: agentic document research
+## Part C: standalone TypeScript research
 
-I chose agentic research because it gives the model a way to look beyond the initial retrieval window for targeted questions. It can call `search_document(query)`, `get_section(section_number)`, and `list_clauses()`, inspect results, and search again. The loop is capped at five research rounds. Unknown tools, invalid parameters and malformed JSON return an error observation to the model; they do not crash the request. Final quotes pass through the same verifier as standard chat.
+Open a contract and select **Research**. Choose how many passages to retrieve per search (1–10, default 4). The model can call `search_document(query)`, `get_section(section_number)` and `list_clauses()`, inspect the results and search again. After five tool rounds the model gets a final turn with tools disabled. Invalid calls return an error observation that the model can use to retry.
+
+Research masks common email, phone, SSN, card, Aadhaar and PAN patterns in questions before sending them to providers or saving them to history. The checks use regular expressions. Contract excerpts sent to the model retain their original wording for quote verification. Expand **Research steps** below an answer to see retrieval, model selection and verification. **Stop** saves any visible draft with an unverified label.
+
+The server caches verified contract-only answers for one hour by session, document, question, retrieval settings and model. The cache and semantic indexes are process-local. Restarting the server clears both. Existing documents work without re-uploading.
+
+### Optional Research configuration
+
+- **Semantic search** — Set `EMBEDDING_MODEL` to use an OpenAI-compatible embeddings endpoint. Research ranks 800-character passages with a 150-character overlap by cosine similarity. The embedding provider receives the selected contract's passages and search terms. If the endpoint is unavailable or the document exceeds 2,048 passages, Research uses keyword ranking.
+- **Model fallback** — Set `LLM_FALLBACK_MODEL` to retry failed Research turns with a second tool-capable model. Both models must support streaming tool calls.
+- **Web background** — Set `TAVILY_API_KEY` to enable optional Tavily searches. The checkbox starts off. Enabling it sends a fixed public topic and jurisdiction to Tavily and saves up to three results alongside the answer. Web snippets stay outside the contract prompt and quote verifier. Without a working key, Research records the search failure and continues with the contract.
+
+Embeddings and the fallback model use the primary endpoint and key by default. For a different provider, set both `EMBEDDING_BASE_URL` and `EMBEDDING_API_KEY`, or both `LLM_FALLBACK_BASE_URL` and `LLM_FALLBACK_API_KEY`. Use the provider's API base URL, without the endpoint path.
 
 ## Limits
 

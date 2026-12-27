@@ -1,0 +1,138 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { runResearch } = require("../.test-build/research.js");
+const { researchModels } = require("../.test-build/llm.js");
+const { maskPII } = require("../.test-build/researchSources.js");
+const { previewAnswer } = require("../.test-build/clientSSE.js");
+const { finalizeAnswer } = require("../.test-build/quoteVerification.js");
+
+const doc = {
+  ownerId: "session-a", id: "one", originalName: "terms.pdf", uploadedAt: "2026-01-01",
+  textContent: "Payment due in 30 days. ".repeat(40) + "Termination requires 60 days' notice.",
+};
+const quote = "Termination requires 60 days' notice.";
+
+function setup(t) {
+  const config = {
+    LLM_BASE_URL: "https://example.test/v1", LLM_MODEL: "primary", LLM_API_KEY: "fake",
+    LLM_FALLBACK_MODEL: "", LLM_FALLBACK_BASE_URL: "", LLM_FALLBACK_API_KEY: "",
+    EMBEDDING_MODEL: "", EMBEDDING_BASE_URL: "", EMBEDDING_API_KEY: "", TAVILY_API_KEY: "fake",
+  };
+  for (const [name, value] of Object.entries(config)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+}
+
+function stream(...deltas) {
+  return new Response(deltas.map((delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`).join("") +
+    "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
+}
+
+async function ask(question, web = false, source = doc) {
+  const events = [];
+  await runResearch(source, question, 1, web, researchModels(), (event) => events.push(event), new AbortController().signal);
+  assert.equal(events.at(-1).done, true);
+  return events;
+}
+
+test("masking covers all six identifiers and drafts hide partial or mismatched quotes", () => {
+  const { query, detected } = maskPII("a@b.com +1 (555) 123-4567 111-22-3333 1234 5678 9012 3456 1111 2222 3333 ABCDE1234F");
+  assert.equal(detected.length, 6);
+  assert.doesNotMatch(query, /\d|@/);
+  assert.equal(previewAnswer("Notice [QUOTE]Termina"), "Notice");
+  assert.equal(finalizeAnswer(`Notice [QUOTE]${quote}[/QUOTE] [QUOTE]broken`, [doc]).quotes.length, 0);
+  assert.equal(finalizeAnswer(`Notice [QUOTE_DOC_1]${quote}[/QUOTE_DOC_2]`, [doc]).quotes.length, 0);
+});
+
+test("research streams fragmented tool calls, verifies quotes and scopes cache to the session", async (t) => {
+  setup(t);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const body = await new Request(url, options).json();
+    requests.push(body);
+    if (body.messages.length === 2) return stream(
+      { tool_calls: [{ index: 0, id: "a", function: { name: "search_document", arguments: '{"query":"term' } }] },
+      { tool_calls: [{ index: 0, function: { arguments: 'ination"}' } }, { index: 1, id: "b", function: { name: "get_section", arguments: "{" } }] },
+    );
+    return stream({ content: "Give 60 days' notice." }, { content: `[QUOTE]${quote}[/QUOTE]` });
+  });
+  const question = "When can I terminate? Email me at test@example.com";
+  const events = await ask(question);
+  assert.equal(events.filter((event) => event.token).length, 2);
+  assert.equal(events.at(-1).quotes[0].text, quote);
+  assert.doesNotMatch(JSON.stringify(requests), /test@example.com/);
+  const tools = requests[1].messages.filter((m) => m.role === "tool");
+  assert.deepEqual(tools.map((m) => m.tool_call_id), ["a", "b"]);
+  assert.match(tools[0].content, /Termination requires/);
+  assert.match(tools[1].content, /Invalid tool arguments/);
+  await ask(question);
+  assert.equal(requests.length, 2);
+  await ask(question, false, { ...doc, ownerId: "session-b" });
+  assert.equal(requests.length, 4);
+});
+
+test("web background receives only public terms and cannot support contract claims", async (t) => {
+  setup(t);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const request = new Request(url, options);
+    requests.push(await request.json());
+    if (request.url.includes("tavily")) return Response.json({ results: [
+      { title: "Example", url: "https://example.com/", score: 0.75, content: "Notice is 90 days." },
+      { title: "Unsafe", url: "javascript:alert(1)", content: "Invalid" },
+    ] });
+    return stream({ content: "Notice is 90 days. [QUOTE]Notice is 90 days.[/QUOTE]" });
+  });
+  const result = (await ask("UAE termination notice for Acme Ltd and a@b.com?", true)).at(-1);
+  assert.equal(requests[0].query, "United Arab Emirates contract termination legislation");
+  assert.doesNotMatch(JSON.stringify(requests), /Notice is 90 days|Payment due|a@b.com/);
+  assert.equal(result.webResults.length, 1);
+  assert.equal(result.webResults[0].score, 75);
+  assert.deepEqual(result.quotes, []);
+  assert.match(result.answer, /could not verify/);
+});
+
+test("semantic retrieval ranks by cosine similarity and reuses the document index", async (t) => {
+  setup(t);
+  process.env.EMBEDDING_MODEL = "embedding";
+  let batches = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const body = await new Request(url, options).json();
+    if (body.input) {
+      if (body.input.length > 1) batches++;
+      return Response.json({ data: body.input.map((text, index) => ({
+        index, embedding: text.includes("Payment") && !text.includes(quote) ? [1, 0] : [0, 3],
+      })).reverse() });
+    }
+    if (body.messages.length === 2) {
+      return stream({ tool_calls: [{ index: 0, id: "a", function: { name: "search_document", arguments: '{"query":"cancellation"}' } }] });
+    }
+    assert.match(body.messages.at(-1).content, /Passage 2:.*Termination requires/);
+    return stream({ content: `Notice [QUOTE]${quote}[/QUOTE]` });
+  });
+  await ask("Cancellation?");
+  await ask("How do I cancel?");
+  assert.equal(batches, 1);
+});
+
+test("provider fallback and the five-round limit still require verified evidence", async (t) => {
+  setup(t);
+  process.env.LLM_FALLBACK_MODEL = "backup";
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const body = await new Request(url, options).json();
+    requests.push(body);
+    if (body.model === "primary") return new Response(null, { status: 503 });
+    if (!body.tools) return stream({ content: `Notice [QUOTE]${quote}[/QUOTE]` });
+    return stream({ tool_calls: [{ index: 0, id: "a", function: { name: "list_clauses", arguments: "{}" } }] });
+  });
+  const final = (await ask("Check all clauses")).at(-1);
+  assert.equal(requests.length, 7);
+  assert.equal(requests.at(-1).tools, undefined);
+  assert.equal(final.quotes[0].text, quote);
+});

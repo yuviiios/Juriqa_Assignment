@@ -28,7 +28,8 @@ export async function consumeSSE(
 // Never display a model's unverified quote as a citation while it streams.
 export function previewAnswer(raw: string) {
   return raw
-    .replace(/\[QUOTE(?:_DOC_\d+)?\][\s\S]*?(?:\[\/QUOTE(?:_DOC_\d+)?\]|$)/g, "")
+    .replace(/\[(QUOTE(?:_DOC_\d+)?)\][\s\S]*?(?:\[\/\1\]|$)/g, "")
+    .replace(/\[\/?QUOTE[\s\S]*$/i, "")
     .replace(/\[[^\]]*$/g, "")
     .trim();
 }

@@ -1,0 +1,78 @@
+x-backend: &backend
+  build: ./backend
+  image: ${BACKEND_IMAGE:-juriqa-backend:local}
+  environment:
+    SERVICE_KEY: ${SERVICE_KEY:?Set SERVICE_KEY}
+    DATABASE_URL: postgresql+psycopg://juriqa:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/juriqa
+    QDRANT_URL: http://qdrant:6333
+    LLM_API_KEY: ${LLM_API_KEY:?Set LLM_API_KEY}
+    LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-20b}
+    LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+    LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+    LLM_FALLBACK_BASE_URL: ${LLM_FALLBACK_BASE_URL:-}
+    LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
+    ENABLE_WEB_SEARCH: ${ENABLE_WEB_SEARCH:-false}
+    TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ENABLE_HYBRID_RETRIEVAL: ${ENABLE_HYBRID_RETRIEVAL:-true}
+    ENABLE_RERANKING: ${ENABLE_RERANKING:-true}
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_USER: juriqa
+      POSTGRES_DB: juriqa
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "juriqa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    volumes:
+      - vectors:/qdrant/storage
+    restart: unless-stopped
+  backend:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      backend:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+  frontend:
+    build: .
+    image: ${FRONTEND_IMAGE:-juriqa-frontend:local}
+    environment:
+      SERVICE_KEY: ${SERVICE_KEY:?Set SERVICE_KEY}
+      AI_BACKEND: python
+      AI_BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - uploads:/app/data
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  postgres:
+  vectors:
+  uploads:

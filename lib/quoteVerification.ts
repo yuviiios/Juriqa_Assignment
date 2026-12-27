@@ -56,7 +56,8 @@ export function findQuotePosition(quote: string, documentText: string, occurrenc
 }
 
 export function verifyQuote(quote: string, documentText: string): boolean {
-  return findQuotePosition(quote, documentText) !== null;
+  const needle = normalizeWhitespace(quote);
+  return !!needle && normalizeWhitespace(documentText).includes(needle);
 }
 
 export interface VerifiedQuote {
@@ -74,17 +75,22 @@ export function finalizeAnswer(
 ): { answer: string; quotes: VerifiedQuote[]; unsupportedQuotes: number } {
   const quotes: VerifiedQuote[] = [];
   let unsupportedQuotes = 0;
-  const tag = /\[QUOTE(?:_DOC_(\d+))?\]([\s\S]*?)\[\/QUOTE(?:_DOC_\1)?\]/g;
-  const answer = raw.replace(tag, (_whole, number: string | undefined, body: string) => {
+  const tag = /\[(QUOTE(?:_DOC_(\d+))?)\]([\s\S]*?)\[\/\1\]/g;
+  const answer = raw.replace(tag, (_whole, _tag, number: string | undefined, body: string) => {
     const doc = documents[number ? Number(number) - 1 : 0];
     const quote = body.trim();
-    if (!doc || !quote || !verifyQuote(quote, doc.textContent)) {
+    if (!doc || (!number && documents.length > 1) || !quote || !verifyQuote(quote, doc.textContent)) {
       unsupportedQuotes++;
       return "";
     }
     quotes.push({ text: quote, verified: true, occurrence: 0, documentId: doc.id, documentName: doc.originalName });
     return ` [${quotes.length}]`;
-  }).replace(/\[\/?QUOTE(?:_DOC_\d+)?\][\s\S]*$/g, "").trim();
+  }).trim();
+  if (/\[\/?QUOTE/i.test(answer)) unsupportedQuotes++;
+  const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g)?.map((n) => n.replace(/,/g, "")) ?? [];
+  const evidence = new Set(quotes.flatMap((q) => numbers(q.text)));
+  const prose = raw.replace(tag, "");
+  if (numbers(prose).some((value) => !evidence.has(value))) unsupportedQuotes++;
 
   // A fabricated citation invalidates its surrounding claim.
   if (unsupportedQuotes > 0 || quotes.length === 0) {

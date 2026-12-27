@@ -1,6 +1,8 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
+import type { VerifiedQuote } from "./quoteVerification";
+import type { ResearchStep, WebResult } from "./researchSources";
 
 // Railway provides this path when a persistent volume is attached.
 export const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(process.cwd(), "data");
@@ -117,14 +119,12 @@ export async function deleteDocument(id: string, ownerId: string | null): Promis
 export interface SavedMessage {
   role: "user" | "assistant";
   content: string;
-  quotes?: Array<{
-    text: string;
-    verified: true;
-    occurrence: number;
-    documentId: string;
-    documentName: string;
-  }>;
+  quotes?: VerifiedQuote[];
+  workflow?: ResearchStep[];
+  webResults?: WebResult[];
   incomplete?: boolean;
+  confidence?: { label: string; score: number };
+  coverage?: { sections: number; passages: number };
 }
 
 export async function getHistory(id: string, ownerId: string | null): Promise<SavedMessage[]> {

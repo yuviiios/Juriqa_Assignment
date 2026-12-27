@@ -45,3 +45,19 @@ test("research tools reject malformed calls without crashing", () => {
   assert.match(executeToolCall("imaginary_tool", {}, a.textContent).result, /Unknown tool/);
   assert.match(searchDocument("arbitration", a.textContent), /No passages matched/);
 });
+
+test("section lookup follows the printed number and includes subsections", () => {
+  const text = "Preamble\n1. Fees\n2. Termination\n2.1 Notice\n3. Delivery";
+  assert.equal(executeToolCall("get_section", { section_number: 2 }, text).result, "2. Termination\n2.1 Notice");
+});
+
+test("large comparisons preserve unchanged paragraphs across an insertion", () => {
+  const text = Array.from({length: 2001}, (_, i) => `${i + 1}. Payment clause ${i} applies.`).join("\n\n");
+  assert.deepEqual(compareDocuments(text, text), []);
+  assert.deepEqual(compareDocuments(text, "New preamble\n\n" + text).map(c => c.type), ["added"]);
+});
+
+test("reject mismatched amounts and missing multi-document attribution", () => {
+  assert.equal(finalizeAnswer("90 days [QUOTE]Termination requires 30 days' notice.[/QUOTE]", [a]).quotes.length, 0);
+  assert.equal(finalizeAnswer("Cap [QUOTE]The cap is AED 100,000.[/QUOTE]", [a,b]).quotes.length, 0);
+});

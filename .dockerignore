@@ -1,0 +1,15 @@
+.git
+.agents
+.codex
+.env*
+.cache
+.test-build
+.next
+node_modules
+data
+backend
+tests
+IT-Support-Agentic-RAG-ChatBot-main
+*.pdf
+*.log
+*.tsbuildinfo

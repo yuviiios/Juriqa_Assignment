@@ -4,6 +4,7 @@ import { sessionId } from "@/lib/session";
 import { chunkDocument, selectRelevantChunks } from "@/lib/chunks";
 import { getLLM, getModel } from "@/lib/llm";
 import { answerStream } from "@/lib/answerStream";
+import { pythonEnabled, pythonStream } from "@/lib/aiClient";
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,6 +15,7 @@ export async function POST(request: NextRequest) {
     }
     const doc = await getDocument(documentId, sessionId(request));
     if (!doc) return NextResponse.json({ error: "Document not found" }, { status: 404 });
+    if (pythonEnabled()) return await pythonStream(request, [doc], question.trim(), "ask", 5);
     const chunks = chunkDocument(doc.textContent);
     const selected = selectRelevantChunks(chunks, question, 5);
     if (selected.length === 0) {

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { consumeSSE, previewAnswer } from "@/lib/clientSSE";
 import type { VerifiedQuote } from "@/lib/quoteVerification";
+import { maskPII, safeWebUrl, type ResearchStep } from "@/lib/researchSources";
+import type { SavedMessage } from "@/lib/storage";
 
 export interface DocumentSummary {
   id: string;
@@ -11,57 +13,91 @@ export interface DocumentSummary {
   fileSize: number;
   uploadedAt: string;
 }
-interface Message {
-  role: "user" | "assistant";
-  content: string;
-  quotes?: VerifiedQuote[];
-  incomplete?: boolean;
-}
 type Mode = "chat" | "agentic" | "multi";
+
+function ResearchDetails({ workflow, webResults, confidence, coverage }: SavedMessage) {
+  const webStatus = workflow?.find((step) => step.heading === "Web search unavailable");
+  return <>
+    {confidence && coverage && <p className="research-progress">
+      Evidence confidence {confidence.label.toLowerCase()} · {coverage.passages} passages reviewed
+    </p>}
+    {webStatus && <p className="draft-warning">{webStatus.heading}. {webStatus.text}</p>}
+    {webResults?.length === 0 && <p className="research-progress">No web results found.</p>}
+    {workflow?.length ? <details className="research-details">
+      <summary>Research steps ({workflow.length})</summary>
+      <ol>{workflow.map((step, index) => <li key={index}>
+        <strong>{step.heading}</strong> {step.text}
+      </li>)}</ol>
+    </details> : null}
+    {webResults?.length ? <details className="research-details">
+      <summary>Web background ({webResults.length})</summary>
+      {webResults.map((source, index) => safeWebUrl(source.url) && <div className="web-result" key={index}>
+        <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title} ↗</a>
+        <span>{new URL(source.url).hostname} · {source.score}% match</span>
+        <p>{source.snippet}</p>
+      </div>)}
+    </details> : null}
+  </>;
+}
 
 export default function ChatPanel({ documents, mode, onQuoteClick }: {
   documents: DocumentSummary[];
   mode: Mode;
   onQuoteClick: (quote: VerifiedQuote) => void;
 }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [input, setInput] = useState("");
   const [draft, setDraft] = useState("");
-  const [progress, setProgress] = useState("");
+  const [steps, setSteps] = useState<ResearchStep[]>([]);
+  const [topK, setTopK] = useState(4);
+  const [useWebSearch, setUseWebSearch] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
+  const serverManaged = useRef(false);
   const [error, setError] = useState("");
   const controllerRef = useRef<AbortController | null>(null);
   const draftRef = useRef("");
-  const messagesRef = useRef<Message[]>([]);
+  const messagesRef = useRef<SavedMessage[]>([]);
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const endRef = useRef<HTMLDivElement>(null);
   const documentId = mode === "multi" ? null : documents[0]?.id;
+  const docIds = documents.map(doc => doc.id).join(",");
 
   useEffect(() => {
     messagesRef.current = [];
-    setMessages([]); setError(""); setDraft(""); setProgress("");
-    if (!documentId) return;
+    setMessages([]); setError(""); setDraft(""); setSteps([]);
     let cancelled = false;
-    fetch(`/api/history?documentId=${documentId}`)
-      .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("Could not load chat history")))
-      .then((data) => { if (!cancelled) { messagesRef.current = data.messages || []; setMessages(messagesRef.current); } })
-      .catch((err) => { if (!cancelled) setError(err.message); });
+    setHistoryReady(false);
+    if (docIds) {
+      fetch(`/api/history?documentIds=${docIds}`)
+        .then(async (response) => response.ok ? response.json() : Promise.reject(new Error("Could not load chat history")))
+        .then((data) => { if (!cancelled) {
+          serverManaged.current = data.serverManaged;
+          messagesRef.current = data.messages || [];
+          setMessages(messagesRef.current);
+          setHistoryReady(true);
+        } })
+        .catch((err) => { if (!cancelled) setError(err.message); });
+    }
     return () => { cancelled = true; controllerRef.current?.abort(); };
-  }, [documentId]);
+  }, [docIds]);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, draft, progress]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, draft, steps]);
 
-  function append(message: Message) {
+  function append(message: SavedMessage) {
     const next = [...messagesRef.current, message];
     messagesRef.current = next;
     setMessages(next);
-    if (documentId) {
+    if (serverManaged.current ? message.incomplete : documentId) {
+      const body = serverManaged.current
+        ? { documentIds: docIds.split(","), question: next.at(-2)?.content, draft: message.content }
+        : { documentId, messages: next };
       saveQueue.current = saveQueue.current
         .catch(() => undefined)
         .then(async () => {
           const response = await fetch("/api/history", {
             method: "PUT", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ documentId, messages: next }),
+            body: JSON.stringify(body),
           });
           if (!response.ok) throw new Error("Could not save chat history");
         }).catch((err) => setError(err.message));
@@ -70,10 +106,10 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
 
   async function send() {
     const question = input.trim();
-    if (!question || loading) return;
-    setInput(""); setError(""); setDraft(""); setProgress("");
+    if (!question || loading || !historyReady) return;
+    setInput(""); setError(""); setDraft(""); setSteps([]);
     draftRef.current = "";
-    append({ role: "user", content: question });
+    append({ role: "user", content: mode === "agentic" || serverManaged.current ? maskPII(question).query : question });
     setLoading(true);
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -83,22 +119,29 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
         mode === "agentic" ? "/api/agentic-chat" : "/api/chat";
       const body = mode === "multi"
         ? { documentIds: documents.map((doc) => doc.id), question }
-        : { documentId: documents[0].id, question };
+        : { documentId: documents[0].id, question, ...(mode === "agentic" && { topK, useWebSearch }) };
       const response = await fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body), signal: controller.signal,
       });
       await consumeSSE(response, (event) => {
+        if (controller.signal.aborted || completed) return;
         if (event.error) throw new Error(event.error);
-        if (event.progress) setProgress(event.progress);
+        if (event.step) setSteps((current) => [...current, event.step]);
+        if (event.resetDraft) {
+          draftRef.current = "";
+          setDraft("");
+        }
         if (event.token) {
           draftRef.current += event.token;
           setDraft(previewAnswer(draftRef.current));
         }
         if (event.done) {
           completed = true;
-          append({ role: "assistant", content: event.answer, quotes: event.quotes || [] });
-          setDraft(""); setProgress("");
+          append({ role: "assistant", content: event.answer, quotes: event.quotes || [],
+            workflow: event.workflow, webResults: event.webResults, confidence: event.confidence, coverage: event.coverage });
+          draftRef.current = "";
+          setDraft(""); setSteps([]);
         }
       });
       if (!completed && !controller.signal.aborted) throw new Error("The answer ended before verification completed");
@@ -109,8 +152,10 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
         if (partial) append({ role: "assistant", content: partial, incomplete: true });
       }
     } finally {
-      if (controllerRef.current === controller) controllerRef.current = null;
-      setLoading(false); setDraft(""); setProgress("");
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+        setLoading(false); setDraft(""); setSteps([]);
+      }
     }
   }
 
@@ -118,8 +163,8 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
     controllerRef.current?.abort();
     controllerRef.current = null;
     const partial = previewAnswer(draftRef.current);
-    if (partial) append({ role: "assistant", content: partial, incomplete: true });
-    setDraft(""); setProgress(""); setLoading(false);
+    if (partial) append({ role: "assistant", content: partial, incomplete: true, workflow: steps });
+    setDraft(""); setSteps([]); setLoading(false);
   }
 
   return <section className="chat-panel">
@@ -128,7 +173,7 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
         <div className="eyebrow">{mode === "multi" ? "CROSS-DOCUMENT ANALYSIS" : mode === "agentic" ? "AGENTIC RESEARCH" : "DOCUMENT QUESTIONS"}</div>
         <h2>{mode === "multi" ? `${documents.length} contracts` : mode === "agentic" ? "Research with tools" : "Ask the contract"}</h2>
       </div>
-      <span className="verified-pill">Evidence checked</span>
+      <span className="verified-pill">{mode === "agentic" ? "Contract quotes" : "Evidence checked"}</span>
     </div>
     {mode === "multi" && <div className="chat-doc-list">{documents.map((doc) => <span key={doc.id}>{doc.filename}</span>)}</div>}
     <div className="chat-messages">
@@ -136,7 +181,7 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
         <div className="empty-icon">§</div>
         <h3>Start with a question</h3>
         <p>{mode === "multi" ? "Compare terms, obligations or risks across the selected contracts." :
-          mode === "agentic" ? "The researcher can search, inspect sections and then cite exact text." :
+          mode === "agentic" ? "Search for related clauses, inspect sections and follow the research steps as the answer takes shape." :
           "Ask about a clause, obligation, deadline or risk. Answers link to exact contract text."}</p>
       </div>}
       {messages.map((message, index) => <div className={`message ${message.role}`} key={index}>
@@ -150,23 +195,37 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
           <span className="citation-top"><strong>✓ VERIFIED SOURCE {quoteIndex + 1}</strong><span>{quote.documentName} ↗</span></span>
           <span className="citation-text">“{quote.text}”</span>
         </button>)}
+        <ResearchDetails {...message} />
       </div>)}
       {loading && <div className="message assistant draft-message">
-        <div className="message-label">{progress || "DRAFT · VERIFYING CITATIONS"}</div>
-        <div className="message-body">{draft || (progress ? "" : "Reading the document…")}</div>
+        <div role="status">
+          <div className="message-label">{steps.at(-1)?.heading || "Reading the document…"}</div>
+          {steps.length > 0 && <p className="research-progress">{steps.at(-1)?.text}</p>}
+        </div>
+        {draft && <div className="message-body"><span className="draft-warning">Unverified draft</span>{"\n"}{draft}</div>}
       </div>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       <div ref={endRef} />
     </div>
     <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      {mode === "agentic" && <div className="research-controls">
+        <label>Passages per search
+          <select value={topK} onChange={(event) => setTopK(Number(event.target.value))} disabled={loading}>
+            {Array.from({ length: 10 }, (_, i) => <option key={i + 1}>{i + 1}</option>)}
+          </select>
+        </label>
+        <label><input type="checkbox" checked={useWebSearch} disabled={loading}
+          onChange={(event) => setUseWebSearch(event.target.checked)} /> Web background</label>
+        {useWebSearch && <p>Tavily receives a public topic and jurisdiction. Results appear below the contract answer.</p>}
+      </div>}
       <textarea value={input} onChange={(event) => setInput(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }}
         placeholder={mode === "multi" ? "How do these contracts differ on liability?" : "What does this contract say about termination?"}
-        rows={2} disabled={loading} aria-label="Question" />
+        rows={2} disabled={loading} maxLength={4000} aria-label="Question" />
       <div className="composer-bottom">
         <span>Answers are grounded in verified quotes</span>
         {loading ? <button type="button" className="stop-button" onClick={stop}>Stop</button> :
-          <button type="submit" className="primary-button" disabled={!input.trim()}>Ask question <span>↗</span></button>}
+          <button type="submit" className="primary-button" disabled={!input.trim() || !historyReady}>Ask question <span>↗</span></button>}
       </div>
     </form>
   </section>;

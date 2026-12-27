@@ -14,3 +14,12 @@ build/
 out/
 .cache/
 public/pdf.worker.min.mjs
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.sqlite3
+.env
+backend/.env.*
+!backend/.env.example
+IT-Support-Agentic-RAG-ChatBot-main/

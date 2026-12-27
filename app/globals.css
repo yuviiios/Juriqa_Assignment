@@ -118,6 +118,20 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 .docx-page mark { background: #f5d77c; color: inherit; }
 .chat-heading { flex: none; padding: 22px 22px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .chat-heading h2 { font: normal 24px Georgia, serif; margin: 7px 0 0; }
+.research-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 14px; margin-bottom: 12px; color: var(--ink-soft); font-size: 12px; }
+.research-controls label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.research-controls select { padding: 3px 5px; border: 1px solid #b7c9bf; background: var(--white); border-radius: 4px; color: var(--ink); }
+.research-controls input { width: 15px; height: 15px; accent-color: var(--green); }
+.research-controls p, .research-progress { margin: 0; color: var(--ink-soft); line-height: 1.5; font-size: 12px; overflow-wrap: anywhere; }
+.research-details { border-top: 1px solid var(--line); margin-top: 12px; color: var(--ink-soft); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.research-details summary { padding-top: 10px; cursor: pointer; color: var(--green); font-weight: 700; }
+.research-details ol { list-style: decimal; padding-left: 20px; margin: 10px 0 0; }
+.research-details li { padding: 4px 0; }
+.research-details strong { display: block; color: var(--ink); }
+.web-result { margin-top: 12px; padding: 12px; background: #f5f4ee; border-radius: 4px; }
+.web-result a { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.web-result span { display: block; margin-top: 4px; font-size: 11px; }
+.web-result p { margin: 8px 0 0; }
 .verified-pill { color: var(--green); background: #e9f3e9; padding: 6px 9px; font-size: 10px; font-weight: 700; border-radius: 3px; white-space: nowrap; }
 .chat-doc-list { border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px; }
 .chat-doc-list span { font-size: 11px; color: var(--ink-soft); background: #eef2ed; padding: 4px 7px; border-radius: 2px; }

@@ -100,6 +100,29 @@ export function compareDocuments(originalText: string, revisedText: string): Cha
       } else if (table[i + 1][j] >= table[i][j + 1]) i++;
       else j++;
     }
+  } else {
+    // Anchor equal paragraphs in order, including duplicates, without an n × m table.
+    const positions = new Map<string, number[]>();
+    revised.forEach(({ fingerprint }, index) => {
+      const list = positions.get(fingerprint) ?? [];
+      list.push(index);
+      positions.set(fingerprint, list);
+    });
+    let next = 0;
+    original.forEach(({ fingerprint }, index) => {
+      const list = positions.get(fingerprint);
+      if (!list) return;
+      let lo = 0, hi = list.length;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (list[mid] < next) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo < list.length) {
+        pairs.push([index, list[lo]]);
+        next = list[lo] + 1;
+      }
+    });
   }
   pairs.push([n, m]);
   const changes: Change[] = [];
@@ -120,6 +143,7 @@ export function compareDocuments(originalText: string, revisedText: string): Cha
       }
       const match = best >= 0 ? right[best] : undefined;
       if (match) used.add(best);
+      if (match?.fingerprint === unit.fingerprint) continue;
       const type = match ? "modified" : "removed";
       const section = unit.label;
       changes.push({

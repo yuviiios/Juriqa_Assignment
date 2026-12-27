@@ -4,9 +4,13 @@ import { extractTextFromPDF } from "@/lib/pdfExtract";
 import { extractTextFromDOCX } from "@/lib/docxExtract";
 import { saveDocument } from "@/lib/storage";
 import { newSession, sessionId, setSession } from "@/lib/session";
+import { pythonEnabled, registerDocument } from "@/lib/aiClient";
 
 export async function POST(request: NextRequest) {
   try {
+    if (Number(request.headers.get("content-length")) > 51 * 1024 * 1024) {
+      return NextResponse.json({ error: "File exceeds the 50 MB limit" }, { status: 413 });
+    }
     const formData = await request.formData();
     const file = formData.get("file");
 
@@ -52,9 +56,14 @@ export async function POST(request: NextRequest) {
     const current = sessionId(request);
     const ownerId = current || newSession();
     await saveDocument(id, buffer, file.name, fileType, textContent, ownerId);
+    const indexStatus = pythonEnabled()
+      ? await registerDocument({ id, ownerId, originalName: file.name, textContent })
+          .then(data => data.status).catch(() => "retry-on-chat")
+      : undefined;
 
     const response = NextResponse.json({
       id,
+      indexStatus,
       filename: file.name,
       fileType,
       fileSize: buffer.length,

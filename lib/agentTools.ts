@@ -1,45 +1,74 @@
 import { normalizeWhitespace } from "./quoteVerification";
-import { chunkDocument, selectRelevantChunks } from "./chunks";
+import { chunkDocument, rankPassages } from "./chunks";
+import type OpenAI from "openai";
+
+export const AGENT_TOOLS: OpenAI.Chat.ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "search_document",
+      description: "Find ranked contract passages relevant to a term, concept or phrase.",
+      parameters: {
+        type: "object",
+        properties: { query: { type: "string", description: "Search phrase (2 to 200 characters)" } },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_section",
+      description: "Read up to 3000 characters from a numbered contract section.",
+      parameters: {
+        type: "object",
+        properties: { section_number: { type: "integer", description: "1-based section number" } },
+        required: ["section_number"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_clauses",
+      description: "Find references to standard clauses such as termination, liability and governing law.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+];
 
 export interface ToolResult {
   toolName: string;
   result: string;
 }
 
-export function searchDocument(query: string, documentText: string): string {
+export function searchDocument(query: string, documentText: string, topK = 3): string {
   const normalizedQuery = normalizeWhitespace(query).toLowerCase();
   if (normalizedQuery.length < 2 || normalizedQuery.length > 200) {
     return "Search query must contain 2 to 200 characters.";
   }
   const terms = normalizedQuery.match(/[\p{L}\p{N}]+/gu) || [];
-  const words = new Set(documentText.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
-  if (!terms.some((term) => words.has(term))) return `No passages matched "${query}". Try a broader search.`;
-  const chunks = chunkDocument(documentText);
-  const selected = selectRelevantChunks(chunks, query, 3);
+  const selected = rankPassages(researchPassages(documentText), terms).slice(0, topK);
   if (!selected.length) return `No passages matched "${query}". Try a broader search.`;
-  return selected.map((chunk, index) => {
-    const lower = chunk.toLowerCase();
-    const terms = normalizedQuery.split(/\s+/).filter((term) => term.length > 2);
-    const first = Math.min(...terms.map((term) => {
-      const at = lower.indexOf(term);
-      return at < 0 ? chunk.length : at;
-    }));
-    const start = Math.max(0, first - 250);
-    return `Passage ${index + 1}: ${chunk.slice(start, start + 1800).trim()}`;
-  }).join("\n---\n");
+  return selected.map(({ chunk, index }) => `Passage ${index + 1}: ${chunk.trim()}`).join("\n---\n");
+}
+
+export function researchPassages(text: string) {
+  return chunkDocument(text, 800, 150);
 }
 
 export function getSection(
   sectionNumber: number,
   documentText: string
 ): string {
-  const sections = documentText.split(/\n(?=\s*\d+(?:\.\d+)*[.)]\s+)/);
-
-  if (sectionNumber < 1 || sectionNumber > sections.length) {
-    return `Section ${sectionNumber} not found. Document has ${sections.length} sections.`;
-  }
-
-  return sections[sectionNumber - 1].substring(0, 3000);
+  const headings = Array.from(documentText.matchAll(/^[ \t]*(?:section\s+)?(\d+)(?:[.)])?[ \t]+/gim));
+  const matches = headings.filter((heading) => Number(heading[1]) === sectionNumber);
+  if (matches.length !== 1) return matches.length
+    ? `Section ${sectionNumber} is ambiguous. Search for the heading instead.`
+    : `Section ${sectionNumber} not found. Search for the heading instead.`;
+  const start = matches[0].index;
+  const end = headings[headings.indexOf(matches[0]) + 1]?.index;
+  return documentText.slice(start, end).trim().slice(0, 3000);
 }
 
 export function listClauses(documentText: string): string {
@@ -76,7 +105,8 @@ export function listClauses(documentText: string): string {
 export function executeToolCall(
   toolName: string,
   args: Record<string, unknown>,
-  documentText: string
+  documentText: string,
+  topK = 3
 ): ToolResult {
   try {
     let result: string;
@@ -84,7 +114,7 @@ export function executeToolCall(
     switch (toolName) {
       case "search_document":
         if (typeof args.query !== "string") return { toolName, result: "Missing or invalid query (string required)." };
-        result = searchDocument(args.query, documentText);
+        result = searchDocument(args.query, documentText, topK);
         break;
       case "get_section":
         if (!Number.isInteger(args.section_number) || Number(args.section_number) < 1) {
