@@ -101,7 +101,7 @@ Live demo: [Juriqa on Railway](https://juriqaassignment-production.up.railway.ap
 
 `DATA_DIR` contains uploads, extracted text, metadata and chat history. The current filesystem store is intended for a single server instance. A stateless serverless deployment without persistent storage will lose documents and is not a supported production configuration.
 
-The Railway service deploys from `main` with one replica. Attach a persistent volume at `/app/data` and configure `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` as service variables. The repository's `railway.json` sets the Dockerfile, startup command and `/api/health` readiness check. The startup script prepares the mounted data directories, drops privileges and starts Next.js on Railway's assigned port. The healthcheck verifies that the volume is writable before deployment.
+The Railway service deploys from `main` with one replica using the root Dockerfile. Attach a persistent volume at `/app/data` and configure `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` as service variables. In the Railway service's Deploy settings, set the custom start command to `node scripts/start-frontend.cjs` and the healthcheck path to `/api/health`. The startup script prepares the mounted data directories, drops privileges and starts Next.js on Railway's assigned port. The healthcheck verifies that the volume is writable before deployment.
 
 No demo video is included in this repository.
 
