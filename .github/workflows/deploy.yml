@@ -38,6 +38,7 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.tag }}-backend
   staging:
+    if: vars.COMPOSE_DEPLOY_ENABLED == 'true'
     needs: publish
     runs-on: ubuntu-latest
     environment: staging

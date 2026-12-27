@@ -54,7 +54,7 @@ npm run test:e2e
 
 The browser suite uses a local simulated model. The synthetic benchmark covers 50 queries across 25 provisions. The measured Recall@5 was 0.54 for keyword search and 1.00 for dense, hybrid and reranked retrieval. Reranked mean reciprocal rank was 0.886. These results measure passage retrieval on the included fixture.
 
-GitHub Actions tests pushes and pull requests. Successful main builds publish commit-tagged images to GHCR. Configure separate staging and production environments with `DEPLOY_HOST`, `DEPLOY_KEY` and `KNOWN_HOSTS`. Each host needs Docker Compose, registry access, and a `~/juriqa/.env` file. Configure production reviewers in GitHub. The deployment script checks service readiness and records the release tag. To roll back, redeploy the previous image pair with the corresponding Compose file.
+GitHub Actions tests pushes and pull requests. Successful main builds publish commit-tagged images to GHCR. For SSH deployments, set the repository variable `COMPOSE_DEPLOY_ENABLED=true` and configure separate staging and production environments with `DEPLOY_HOST`, `DEPLOY_KEY` and `KNOWN_HOSTS`. Each host needs Docker Compose, registry access, and a `~/juriqa/.env` file. Configure production reviewers in GitHub. The deployment script checks service readiness and records the release tag. To roll back, redeploy the previous image pair with the corresponding Compose file.
 
 ## Run the standalone TypeScript version
 
@@ -101,7 +101,7 @@ Live demo: [Juriqa on Railway](https://juriqaassignment-production.up.railway.ap
 
 `DATA_DIR` contains uploads, extracted text, metadata and chat history. The current filesystem store is intended for a single server instance. A stateless serverless deployment without persistent storage will lose documents and is not a supported production configuration.
 
-The Railway service deploys from `main` with one replica. Attach a persistent volume at `/app/data`; the app automatically uses Railway's `RAILWAY_VOLUME_MOUNT_PATH` when present. Configure `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` as service variables. Set the start command to `npx next start --hostname 0.0.0.0 --port $PORT` and the healthcheck path to `/api/health`. The healthcheck verifies that the mounted data directory is writable before a deployment becomes active. Generate a public domain only when you are ready for an unauthenticated demo.
+The Railway service deploys from `main` with one replica. Attach a persistent volume at `/app/data` and configure `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` as service variables. The repository's `railway.json` sets the Dockerfile, startup command and `/api/health` readiness check. The startup script prepares the mounted data directories, drops privileges and starts Next.js on Railway's assigned port. The healthcheck verifies that the volume is writable before deployment.
 
 No demo video is included in this repository.
 
