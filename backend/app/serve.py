@@ -32,8 +32,14 @@ def main():
             if attempt == 11:
                 raise
             time.sleep(3)
-    uvicorn.run("app.main:app", host="::" if os.getenv("RAILWAY_PROJECT_ID") else "0.0.0.0",
-                port=int(os.getenv("PORT", "8000")), access_log=False)
+    # asyncio creates separate IPv4 and IPv6 listeners for an empty host.
+    # Railway's private network and health probes can use either family.
+    uvicorn.run(
+        "app.main:app",
+        host="" if os.getenv("RAILWAY_PROJECT_ID") else "0.0.0.0",
+        port=int(os.getenv("PORT", "8000")),
+        access_log=False,
+    )
 
 
 if __name__ == "__main__":
