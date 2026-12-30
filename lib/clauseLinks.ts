@@ -1,4 +1,4 @@
-const heading = /^[ \t]*(?:section |article |clause )?(\d+(?:\.\d+)*(?:\([a-z0-9]+\))*)[.)]?[ \t]+(?=\S)/gim;
+export const heading = /^[ \t]*(?:section |article |clause )?(\d+(?:\.\d+)*(?:\([a-z0-9]+\))*)[.)]?[ \t]+(?=\S)/gim;
 const reference = /\b(?:section|clause|article)[ \t]+(\d+(?:\.\d+)*(?:\([a-z0-9]+\))*)(?![\w(]|\.\d)/gi;
 const qualifier = /^\s+(?:of|in|under)\b/i;
 const internal = /^\s+(?:of|in|under)\s+this\s+(?:agreement|contract)\b/i;

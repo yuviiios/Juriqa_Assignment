@@ -47,6 +47,24 @@ export default function ChatPanel({ documents, children, onQuoteClick }: {
   const preview = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const docIds = documents.map(doc => doc.id).join(",");
+  const [suggestions, setSuggestions] = useState<{ ids: string; questions: string[] }>();
+
+  useEffect(() => {
+    setSuggestions(undefined);
+    if (!docIds) return;
+    const controller = new AbortController();
+    fetch("/api/suggestions?documentIds=" + docIds, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (!controller.signal.aborted && Array.isArray(data?.questions)) {
+          setSuggestions({ ids: docIds, questions: data.questions });
+        }
+      })
+      .catch(() => {
+        // Suggestions are optional. The composer works even if the lookup fails.
+      });
+    return () => controller.abort();
+  }, [docIds]);
 
   const storageKey = "juriqa:threads:" + docIds;
   useEffect(() => {
@@ -183,11 +201,7 @@ export default function ChatPanel({ documents, children, onQuoteClick }: {
   const latest = inspected ?? [...messages].reverse().find(m => m.role === "assistant");
   const trace = loading ? steps : latest?.workflow || [];
   const ready = !!docIds && historyReady && !loading;
-  const prompts = [
-    [Timer, "What are the renewal deadlines?"],
-    [Scale, "Which exceptions affect liability?"],
-    [Sparkles, "How can either party terminate?"],
-  ] as const;
+  const prompts = suggestions?.ids === docIds ? suggestions.questions : [];
 
   function inspect(message: SavedMessage, panel: string) {
     setInspected(message);
@@ -270,10 +284,12 @@ export default function ChatPanel({ documents, children, onQuoteClick }: {
             <p>{!docIds ? "Upload or select a contract to get started." :
               documents.length > 1 ? "Compare the selected contracts and open the evidence behind each answer." :
               "Explore clauses, deadlines and exceptions with verified citations and a live workflow."}</p>
-            <div className="starter-list">{prompts.map(([Icon, question]) =>
-              <button key={question} onClick={() => { setInput(question); field.current?.focus(); }}>
+            {prompts.length > 0 && <div className="starter-list">{prompts.map((question, index) => {
+              const Icon = [Timer, Scale, Sparkles][index];
+              return <button key={question} onClick={() => { setInput(question); field.current?.focus(); }}>
                 <Icon size={16} />{question}
-              </button>)}</div>
+              </button>;
+            })}</div>}
           </div>}
           {messages.map((message, index) => <article className={`message ${message.role}`} key={index}>
             {message.incomplete && <div className="draft-warning">Stopped draft · Unverified</div>}

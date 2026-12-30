@@ -110,6 +110,24 @@ with zipfile.ZipFile(sys.argv[1], "w") as f:
  f.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
  f.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paragraphs + '</w:body></w:document>')`, docx, "tests/fixtures/linked-contract.txt"]);
   await upload(docx);
+  const chips = page.locator(".starter-list button");
+  await button("How does renewal work?").click();
+  assert.equal(await page.getByLabel("Question").inputValue(), "How does renewal work?");
+  assert.ok(await chips.count() <= 3);
+  const ids = await page.evaluate(async () => (await (await fetch("/api/documents")).json()).map(d => d.id));
+  const query = "/api/suggestions?documentIds=";
+  assert.equal((await fetch(base + query + ids[0])).status, 404);
+  assert.equal((await fetch(base + query + [ids[0], ids[0]])).status, 400);
+  const first = page.locator(".file input").first();
+  await first.uncheck();
+  await page.locator(".starter-list").waitFor({ state: "detached" });
+  await page.locator(".file input").nth(1).check();
+  await first.check();
+  await button("Document 2 · How does renewal work?").waitFor();
+  await page.locator(".file input").nth(1).uncheck();
+  await button("How does renewal work?").waitFor();
+  assert.equal(await page.getByLabel("Question").inputValue(), "");
+  console.log("Document-specific suggestions, selection changes and access checks passed");
   await ask("What needs to be supported by quotes?");
   await page.locator(".citation").click();
   await page.locator(".docx-page mark").waitFor();

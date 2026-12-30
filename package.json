@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint app components lib --ext .ts,.tsx",
     "test:e2e": "node tests/e2e/smoke.cjs",
-    "test:unit": "tsc --target ES2020 --module commonjs --esModuleInterop --skipLibCheck --outDir .test-build lib/aiClient.ts lib/research.ts lib/clientSSE.ts lib/comparison.ts lib/llm.ts lib/storage.ts && node --test tests/*.test.cjs"
+    "test:unit": "tsc --target ES2020 --module commonjs --esModuleInterop --skipLibCheck --outDir .test-build lib/aiClient.ts lib/research.ts lib/clientSSE.ts lib/comparison.ts lib/llm.ts lib/storage.ts lib/suggestions.ts && node --test tests/*.test.cjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

@@ -3,6 +3,32 @@ const assert = require("node:assert/strict");
 const { verifyQuote, findQuotePositions, finalizeAnswer } = require("../.test-build/quoteVerification.js");
 const { compareDocuments } = require("../.test-build/comparison.js");
 const { searchDocument, executeToolCall } = require("../.test-build/agentTools.js");
+const { suggestQuestions } = require("../.test-build/suggestions.js");
+
+test("starter questions follow the text and omit unsupported topics and private values", () => {
+  assert.deepEqual(suggestQuestions(["Invoices are due in 30 days. Late fees apply. Send notices by mail."]).sort(), [
+    "How must notices be delivered?", "What happens if payment is late?", "When is payment due?",
+  ]);
+  assert.deepEqual(suggestQuestions(["1. Confidentiality\nEmail legal@example.org."]), [
+    "What information must remain confidential?",
+  ]);
+  assert.deepEqual(suggestQuestions(["A short introduction."]), []);
+  assert.deepEqual(suggestQuestions(["Invoices must list the purchase order."]), []);
+  assert.deepEqual(suggestQuestions([]), []);
+  assert.deepEqual(suggestQuestions(["Payment, renewal and termination.\n4. Governing law\nUK law applies."])[0],
+    "Which law governs this agreement?");
+});
+
+test("suggestions prioritize shared topics and identify the relevant documents for other questions", () => {
+  const first = "Payment is due in 10 days. Late fees apply.";
+  const second = "Invoices are due in 30 days. Termination requires written consent.";
+  const result = suggestQuestions([first, second]);
+  assert.equal(result[0], "How do the payment deadlines differ?");
+  assert.ok(result.includes("Document 1 · What happens if payment is late?"));
+  assert.ok(result.includes("Document 2 · How can the agreement be terminated?"));
+  assert.ok(suggestQuestions([first, second, "Notices must be sent by mail."])
+    .includes("Documents 1, 2 · How do the payment deadlines differ?"));
+});
 
 const a = { id: "a", originalName: "original.docx", textContent: "The cap is AED 100,000.\n\nTermination requires 30 days' notice." };
 const b = { id: "b", originalName: "revised.docx", textContent: "The cap is AED 1,000,000.\n\nTermination requires 60 days' notice." };
