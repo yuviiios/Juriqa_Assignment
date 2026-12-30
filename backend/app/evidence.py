@@ -1,7 +1,7 @@
 import json
 import re
 
-from .agent import progress
+from .agent import MAX_CALLS, MAX_ROUNDS, progress
 
 TAG = re.compile(r"\[QUOTE_DOC_(\d+)\](.*?)\[/QUOTE_DOC_\1\]", re.DOTALL)
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*%?")
@@ -99,7 +99,7 @@ def verifier(model):
                         "coverage": {"sections": coverage, "passages": len(state["evidence"])},
                     },
                 }
-        if state["retry"] == 0 and state["rounds"] < 5 and state["calls"] < 12 and state["evidence"]:
+        if state["retry"] == 0 and state["rounds"] < MAX_ROUNDS and state["calls"] < MAX_CALLS and state["evidence"]:
             progress("Checking again", "The first draft lacked sufficient evidence.")
             return {
                 "error": "retry",

@@ -88,3 +88,20 @@ def test_cancellation():
         assert cancelled.is_set()
 
     asyncio.run(run())
+
+
+def test_unknown_calls_share_the_total_tool_budget():
+    async def model(messages, tools, emit):
+        return {"role": "assistant", "tool_calls": [
+            tool("unavailable", "{}", i)["tool_calls"][0] for i in range(8)
+        ]}
+
+    async def run():
+        async for item in execute(build_graph(model), initial([], "terms", 2)):
+            if "result" in item:
+                state = item["result"]
+                assert state["rounds"] == 2
+                assert state["calls"] == 12
+                assert len([m for m in state["messages"] if m["role"] == "tool"]) == 12
+
+    asyncio.run(run())

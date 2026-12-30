@@ -4,6 +4,7 @@ WORKDIR /srv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache --no-python-downloads
 ENV PATH="/srv/.venv/bin:$PATH" PYTHONUNBUFFERED=1 TIKTOKEN_CACHE_DIR=/srv/tokenizers MODEL_CACHE_DIR=/srv/models
+ENV CUSTOM_TIKTOKEN_CACHE_DIR=/srv/tokenizers
 RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base')"
 COPY app ./app
 RUN SERVICE_KEY=build-only-placeholder-0000000000000000 python -c "from app.retrieval import dense, sparse, reranker; dense(); sparse(); reranker()"

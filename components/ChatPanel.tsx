@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { consumeSSE, previewAnswer } from "@/lib/clientSSE";
 import type { VerifiedQuote } from "@/lib/quoteVerification";
-import { maskPII, safeWebUrl, type ResearchStep } from "@/lib/researchSources";
+import { maskPII, safeWebUrl, type ResearchStep, type WebSearchMode } from "@/lib/researchSources";
 import type { SavedMessage } from "@/lib/storage";
 
 export interface DocumentSummary {
@@ -50,7 +50,7 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
   const [draft, setDraft] = useState("");
   const [steps, setSteps] = useState<ResearchStep[]>([]);
   const [topK, setTopK] = useState(4);
-  const [useWebSearch, setUseWebSearch] = useState(false);
+  const [webSearchMode, setWebSearchMode] = useState<WebSearchMode>("off");
   const [loading, setLoading] = useState(false);
   const [historyReady, setHistoryReady] = useState(false);
   const serverManaged = useRef(false);
@@ -119,7 +119,7 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
         mode === "agentic" ? "/api/agentic-chat" : "/api/chat";
       const body = mode === "multi"
         ? { documentIds: documents.map((doc) => doc.id), question }
-        : { documentId: documents[0].id, question, ...(mode === "agentic" && { topK, useWebSearch }) };
+        : { documentId: documents[0].id, question, ...(mode === "agentic" && { topK, webSearchMode }) };
       const response = await fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body), signal: controller.signal,
@@ -214,9 +214,15 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
             {Array.from({ length: 10 }, (_, i) => <option key={i + 1}>{i + 1}</option>)}
           </select>
         </label>
-        <label><input type="checkbox" checked={useWebSearch} disabled={loading}
-          onChange={(event) => setUseWebSearch(event.target.checked)} /> Web background</label>
-        {useWebSearch && <p>Tavily receives a public topic and jurisdiction. Results appear below the contract answer.</p>}
+        <label>Web background
+          <select value={webSearchMode} disabled={loading}
+            onChange={(event) => setWebSearchMode(event.target.value as WebSearchMode)}>
+            <option value="off">Off</option>
+            <option value="auto">Auto · if evidence is insufficient</option>
+            <option value="on">On · every question</option>
+          </select>
+        </label>
+        {webSearchMode !== "off" && <p>Tavily receives a public topic and jurisdiction. Results appear below the contract answer.</p>}
       </div>}
       <textarea value={input} onChange={(event) => setInput(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }}
