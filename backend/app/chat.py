@@ -1,5 +1,6 @@
 import asyncio
 import json
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
@@ -26,6 +27,7 @@ class Question(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     topK: int = Field(default=4, ge=1, le=10, strict=True)
     useWebSearch: bool = Field(default=False, strict=True)
+    webSearchMode: Literal["off", "auto", "on"] | None = None
     mode: str = Field(default="research", pattern="^(ask|research|multi)$")
 
 
@@ -37,6 +39,19 @@ def get_model():
 
 def event(data):
     return "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
+
+
+async def background_with_step(question):
+    try:
+        web = await web_background(question)
+    except Exception:  # noqa: BLE001 - a background service failure leaves the contract result usable
+        web = None
+    if web is None:
+        return None, {
+            "heading": "Web search unavailable",
+            "text": "No permitted public query or web service available.",
+        }
+    return web, {"heading": "Web background", "text": f"{len(web)} public results."}
 
 
 def get_docs(ids, scope):
@@ -109,22 +124,14 @@ def research(
                 ]
                 yield event({"step": workflow[0]})
                 web = None
-                if body.useWebSearch:
-                    try:
-                        web = await web_background(clean)
-                    except Exception:  # noqa: BLE001 - public search is optional
-                        web = None
-                    step = {
-                        "heading": "Web background" if web is not None else "Web search unavailable",
-                        "text": f"{len(web)} public results."
-                        if web is not None
-                        else "No permitted public query or web service available.",
-                    }
+                web_mode = body.webSearchMode or ("on" if body.useWebSearch else "off")
+                if web_mode == "on":
+                    web, step = await background_with_step(clean)
                     workflow.append(step)
                     yield event({"step": step})
                 turns = [(q, r) for q, r in await asyncio.to_thread(history, docs, 4) if r.get("quotes")]
                 key = cache_key(docs, body.mode + ":" + body.question, body.topK, turns)
-                result = cache.get_cache(key) if not body.useWebSearch else None
+                result = cache.get_cache(key) if web_mode == "off" else None
                 if result:
                     yield event(
                         {
@@ -149,14 +156,28 @@ def research(
                 state = initial(docs, redactor.mask(question), body.topK, redactor, body.mode)
                 async for item in execute(graph, state):
                     if "result" in item:
+                        verified = item["result"]["verified"]
+                        if web_mode == "auto":
+                            step = {
+                                "heading": "Background routing",
+                                "text": "Verified contract citations. Skipped public search."
+                                if verified.get("quotes")
+                                else "No contract citations passed verification. Checking for public background.",
+                            }
+                            workflow.append(step)
+                            yield event({"step": step})
+                            if not verified.get("quotes"):
+                                web, step = await background_with_step(clean)
+                                workflow.append(step)
+                                yield event({"step": step})
                         result = {
                             "done": True,
-                            **item["result"]["verified"],
+                            **verified,
                             "workflow": workflow,
                             "webResults": web,
                         }
                         await asyncio.to_thread(persist, docs, clean, result)
-                        if result.get("quotes") and not body.useWebSearch:
+                        if result.get("quotes") and web_mode == "off":
                             cache.set_cache(key, result)
                         yield event(result)
                     else:

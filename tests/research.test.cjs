@@ -1,5 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { clauseLinks } = require("../.test-build/clauseLinks.js");
 const { runResearch } = require("../.test-build/research.js");
 const { researchModels } = require("../.test-build/llm.js");
 const { maskPII } = require("../.test-build/researchSources.js");
@@ -11,6 +14,7 @@ const doc = {
   textContent: "Payment due in 30 days. ".repeat(40) + "Termination requires 60 days' notice.",
 };
 const quote = "Termination requires 60 days' notice.";
+const linkedContract = readFileSync(join(__dirname, "fixtures/linked-contract.txt"), "utf8");
 
 function setup(t) {
   const config = {
@@ -151,4 +155,56 @@ test("provider rejection of a tool transcript retries from retrieved evidence", 
   });
   const result = (await ask("Can I terminate?")).at(-1);
   assert.equal(result.quotes[0].text, quote);
+});
+
+test("Research follows two references and Auto skips the web for a verified clause", async (t) => {
+  setup(t);
+  const sentence = "Written notice must arrive within 45 days.";
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const request = new Request(url, options);
+    assert.doesNotMatch(request.url, /tavily/);
+    const body = await request.json();
+    if (body.messages.length === 2) return stream({
+      tool_calls: [{ index: 0, id: "renewal", function: { name: "get_section", arguments: '{"section_number":1}' } }],
+    });
+    const observation = body.messages.at(-1).content;
+    assert.match(observation, /Section 7\.2\(b\) \(referenced by Section 1\)/);
+    assert.match(observation, /Section 11 \(referenced by Section 7\.2\(b\)\)/);
+    assert.ok(observation.includes(sentence));
+    assert.doesNotMatch(observation, /registered office/);
+    return stream({ content: sentence + " [QUOTE]" + sentence + "[/QUOTE]" });
+  });
+  const result = (await ask("UK termination for the annual plan?", "auto", { ...doc, textContent: linkedContract })).at(-1);
+  assert.equal(result.quotes[0].text, sentence);
+  assert.equal(result.workflow.filter(s => s.heading === "Followed clause reference").length, 2);
+  assert.match(result.workflow.at(-1).text, /Skipped public search/);
+});
+
+test("links skip qualified external and ambiguous references and cap additions per request", () => {
+  const follow = clauseLinks(linkedContract);
+  const read = text => follow([{ number: "Passage 1", text }]).map(link => link.section.number);
+  assert.deepEqual(read("See section 9 of the Banking Act and section 14."), []);
+  assert.deepEqual(read("See section 1."), ["1", "7.2(b)"]);
+  assert.deepEqual(read("See section 11 and section 12."), ["11"]);
+  assert.deepEqual(read("See section 12."), []);
+});
+
+test("Auto searches after an abstention and sends only the allowlisted public query", async (t) => {
+  setup(t);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const request = new Request(url, options);
+    const body = await request.json();
+    if (!request.url.includes("tavily")) {
+      calls.push("model");
+      return stream({ content: "Insufficient evidence." });
+    }
+    calls.push(body.query);
+    return Response.json({ results: [{ title: "Example", url: "https://example.com/", content: "An external opinion." }] });
+  });
+  const result = (await ask("Does the UK termination rule cover Acme Ltd?", "auto")).at(-1);
+  assert.deepEqual(calls, ["model", "United Kingdom contract termination legislation"]);
+  assert.equal(result.webResults.length, 1);
+  assert.deepEqual(result.quotes, []);
+  assert.doesNotMatch(result.answer, /external opinion/);
 });

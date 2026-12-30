@@ -29,7 +29,45 @@ Ask starts with retrieval. Research and multi-document chat let LangGraph choose
 
 The verifier checks each claim's citations against retrieved passages, document identity, exact text and numeric facts. A separate model call checks support. Next.js verifies the final quotes again. Confidence is a heuristic based on evidence coverage and retries. It is uncalibrated. Research steps show actual actions and outcomes. The authenticated `/metrics` endpoint exposes counts and timing. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces.
 
-To enable web background, set `ENABLE_WEB_SEARCH=true` and `TAVILY_API_KEY` and select the checkbox. Only fixed public topic and jurisdiction terms reach Tavily. Supported jurisdictions include UAE, UK and India. Results appear independently of the contract answer.
+### Research workspace
+
+Uploading a contract opens Research. Use the source library to switch contracts, upload another file, or open the reader. The evidence desk shows streamed actions for the current question. Select **Sources** to filter verified contract passages and public background. Opening a contract quote highlights its location in the reader.
+
+The **Architecture** tab explains the research stages and previews the current request. The full platform follows this flow.
+
+```mermaid
+flowchart TD
+    UI[Research workspace] --> Gateway[Next.js session and document checks]
+    Gateway --> API[FastAPI screening and conversation context]
+    API --> Planner[LangGraph planner]
+    Planner --> Tools[Scoped contract tools]
+    Tools --> Retrieval[Hybrid retrieval or keyword fallback]
+    Retrieval --> Links[Follow linked clauses]
+    Links --> Planner
+    Planner --> Draft[Stream draft]
+    Draft --> Verify[Verify quotes and claim support]
+    Verify -->|Retry within budget| Planner
+    Verify --> Result[Verified answer or abstention]
+    Result -->|Auto and insufficient evidence| Web[Allowlisted public background]
+    Result --> Desk[Gateway quote check and evidence desk]
+    Web --> Desk
+```
+
+### Adaptive contract research
+
+In **Research**, ask a question such as “What notice do we have to give to stop renewal?” A matching renewal clause may delegate the actual deadline to another section. When a retrieved passage names a section, clause or article, Juriqa looks up its numbered heading in the same contract and adds the opening passage to the evidence. It follows up to two hops per lookup and adds at most three linked passages per document per question. **Research steps** shows each link. Missing targets and duplicate headings require further inspection. The resolver handles explicit numbered references such as `clause 7.2(b)`. It does not resolve every drafting convention.
+
+In the full platform’s multi-document chat, if the planner is ready to answer after retrieving evidence from only some selected files, it searches the remaining files individually while the tool budget permits. The verifier still requires a correctly attributed quote from every selected contract before accepting a comparison.
+
+**Web background** adapts the conditional-search idea from the [IT Support Agentic RAG project](https://github.com/shrinivask007/IT-Support-Agentic-RAG-ChatBot). Choose a setting in Research.
+
+| Setting | When Juriqa requests public background |
+| --- | --- |
+| Off (default) | Never. |
+| Auto | After the contract answer fails citation verification, including when retrieval yields no usable answer. |
+| On | For each question with a supported public topic and jurisdiction. |
+
+Set `ENABLE_WEB_SEARCH=true` and `TAVILY_API_KEY` in the full platform to enable the integration. Only fixed topic and jurisdiction terms reach Tavily. Supported jurisdictions include UAE, UK and India. Public results appear below the answer and cannot supply contract citations. Research steps records the Auto decision. API clients can pass `webSearchMode` as `off`, `auto` or `on`. Existing `useWebSearch` booleans still work. An explicit mode takes precedence.
 
 ### Migration and recovery
 
@@ -123,7 +161,7 @@ The server caches verified contract-only answers for one hour by session, docume
 
 - **Semantic search** — Set `EMBEDDING_MODEL` to use an OpenAI-compatible embeddings endpoint. Research ranks 800-character passages with a 150-character overlap by cosine similarity. The embedding provider receives the selected contract's passages and search terms. If the endpoint is unavailable or the document exceeds 2,048 passages, Research uses keyword ranking.
 - **Model fallback** — Set `LLM_FALLBACK_MODEL` to retry failed Research turns with a second tool-capable model. Both models must support streaming tool calls.
-- **Web background** — Set `TAVILY_API_KEY` to enable optional Tavily searches. The checkbox starts off. Enabling it sends a fixed public topic and jurisdiction to Tavily and saves up to three results alongside the answer. Web snippets stay outside the contract prompt and quote verifier. Without a working key, Research records the search failure and continues with the contract.
+- **Web background** — Set `TAVILY_API_KEY` to enable the same Off, Auto and On settings described above. Standalone Auto uses the local quote checker. Research saves up to three public results alongside the answer. Web snippets stay outside the contract prompt and quote verifier. Without a working key, Research records the search failure and continues with the contract.
 
 Embeddings and the fallback model use the primary endpoint and key by default. For a different provider, set both `EMBEDDING_BASE_URL` and `EMBEDDING_API_KEY`, or both `LLM_FALLBACK_BASE_URL` and `LLM_FALLBACK_API_KEY`. Use the provider's API base URL, without the endpoint path.
 

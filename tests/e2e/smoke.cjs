@@ -43,11 +43,14 @@ let browser;
   };
   await page.goto(base);
   await upload();
+  await page.getByLabel("Web background").selectOption("auto");
   await ask("What are the requirements for supported by quotes?");
   await page.locator(".citation").click();
   await page.locator(".reader-toolbar").getByText(/matches/).waitFor();
+  await page.getByRole("button", {name:"Close reader"}).click();
   await page.getByText(/Research steps/).click();
   assert.match(await page.locator(".chat-panel").innerText(), /Evidence confidence/);
+  assert.match(await page.locator(".chat-panel").innerText(), /Skipped public search/);
   console.log("Research and PDF citation navigation passed");
   await page.setViewportSize({width:390,height:850});
   await ask("stop test");
@@ -84,14 +87,28 @@ let browser;
   await page.getByText("← Document library").click();
   const docx = path.join(tmp, "terms.docx");
   execFileSync(python, ["-c", `import sys,zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape
+lines = ["Every answer must be supported by quotes from the document."] + Path(sys.argv[2]).read_text().splitlines()
+paragraphs = "".join("<w:p><w:r><w:t>" + escape(line) + "</w:t></w:r></w:p>" for line in lines)
 with zipfile.ZipFile(sys.argv[1], "w") as f:
  f.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
- f.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Every answer must be supported by quotes from the document.</w:t></w:r></w:p></w:body></w:document>')`, docx]);
+ f.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paragraphs + '</w:body></w:document>')`, docx, "tests/fixtures/linked-contract.txt"]);
   await upload(docx);
   await ask("What needs to be supported by quotes?");
   await page.locator(".citation").click();
   await page.locator(".docx-page mark").waitFor();
+  await page.getByRole("button", {name:"Close reader"}).click();
   console.log("Comparison, session isolation and DOCX citation navigation passed");
+  await page.getByRole("button", {name:"Architecture", exact:true}).click();
+  await page.getByText("Inspect linked clauses and refine the search.").waitFor();
+  await ask("What is the renewal deadline?");
+  await page.getByRole("button", { name: /Open verified quote/ }).nth(1).click();
+  await page.locator(".docx-page mark").filter({ hasText: "45 days" }).waitFor();
+  await page.getByRole("button", {name:"Close reader"}).click();
+  await page.getByText(/Research steps/).last().click();
+  assert.match(await page.locator(".chat-panel").innerText(), /section 7\.2\(b\) → section 11/);
+  console.log("Two-hop renewal research and linked citation navigation passed");
 })().catch(async e => {
   console.error(e);
   process.exitCode = 1;

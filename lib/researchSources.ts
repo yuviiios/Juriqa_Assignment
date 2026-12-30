@@ -3,6 +3,13 @@ export interface ResearchStep {
   text: string;
 }
 
+export type WebSearchMode = "off" | "auto" | "on";
+
+// Older API clients send useWebSearch as a boolean.
+export function webMode(setting: WebSearchMode | boolean): WebSearchMode {
+  return typeof setting === "boolean" ? (setting ? "on" : "off") : setting;
+}
+
 export interface WebResult {
   title: string;
   url: string;

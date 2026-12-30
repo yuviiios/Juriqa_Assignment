@@ -4,6 +4,7 @@ import { getDocument } from "./storage";
 import { consumeSSE } from "./clientSSE";
 import { eventStream } from "./answerStream";
 import { finalizeAnswer } from "./quoteVerification";
+import { webMode, type WebSearchMode } from "./researchSources";
 
 export function pythonEnabled() {
   return process.env.AI_BACKEND === "python";
@@ -38,12 +39,12 @@ export async function registerDocument(doc: Pick<DocumentMetadata, "id" | "origi
 }
 
 export async function pythonStream(request: Request, docs: DocumentMetadata[], question: string,
-  mode: "ask" | "multi" | "research", topK = 4, useWebSearch = false) {
+  mode: "ask" | "multi" | "research", topK = 4, webSetting: WebSearchMode | boolean = false) {
   const owner = docs[0].ownerId;
   await Promise.all(docs.map(registerDocument));
   const upstream = await backendRequest(owner, "/v1/research/stream", {
     method: "POST", signal: request.signal,
-    body: JSON.stringify({ documents: docs.map(doc => doc.id), question, mode, topK, useWebSearch }),
+    body: JSON.stringify({ documents: docs.map(doc => doc.id), question, mode, topK, webSearchMode: webMode(webSetting) }),
   });
   return eventStream(request, async (send, signal) => {
     let final: {raw: string; workflow: unknown; webResults: unknown; confidence: unknown; coverage: unknown} | undefined;

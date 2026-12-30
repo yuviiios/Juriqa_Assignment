@@ -47,10 +47,18 @@ export function searchDocument(query: string, documentText: string, topK = 3): s
   if (normalizedQuery.length < 2 || normalizedQuery.length > 200) {
     return "Search query must contain 2 to 200 characters.";
   }
-  const terms = normalizedQuery.match(/[\p{L}\p{N}]+/gu) || [];
-  const selected = rankPassages(researchPassages(documentText), terms).slice(0, topK);
-  if (!selected.length) return `No passages matched "${query}". Try a broader search.`;
-  return selected.map(({ chunk, index }) => `Passage ${index + 1}: ${chunk.trim()}`).join("\n---\n");
+  return describeHits(query, keywordHits(normalizedQuery, documentText, topK));
+}
+
+export function keywordHits(query: string, documentText: string, topK: number) {
+  const terms = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  return rankPassages(researchPassages(documentText), terms).slice(0, topK)
+    .map(({ chunk, index }) => ({ text: chunk, index }));
+}
+
+export function describeHits(query: string, hits: { text: string; index: number }[]) {
+  if (!hits.length) return `No passages matched "${query}". Try a broader search.`;
+  return hits.map(({ text, index }) => `Passage ${index + 1}: ${text.trim()}`).join("\n---\n");
 }
 
 export function researchPassages(text: string) {
