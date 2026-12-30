@@ -33,6 +33,8 @@ The verifier checks each claim's citations against retrieved passages, document 
 
 Upload a contract or open one from the document library. Select up to four contracts in **Knowledge base**. Each question runs through the same agentic workflow. Select two files in original-to-revised order to compare versions. **New chat** starts a separate conversation for the current selection. The conversation menu preserves the original chat and remembers new thread IDs in local browser storage. The server checks ownership on every request.
 
+An empty chat offers up to three questions based on topics detected in the selected contracts. The server checks the extracted text locally, prioritizing shared topics and numbered headings. Suggestions refresh when the selection changes. Choose one to edit it in the composer before sending. If no topic matches, enter your own question.
+
 **Workflow** streams each action, including the PII check, retrieval, clause traversal and verification. **Citations** filters contract quotes and public web results. Select an inline citation or a quote card to highlight it in the source reader. **Preview request** shows the settings and a masked question. **Workflow diagram** outlines the stages.
 
 The guardrail uses patterns for email, phone, SSN, card, Aadhaar, PAN, IBAN and some names, companies, addresses and passport numbers. Both research backends mask recognized values in questions and retrieved passages before model calls. Standalone semantic search masks passages before remote embedding. The trace reports detected identifiers in the question. Exact quotes can contain original values because Juriqa restores source text locally. Uploaded files and verified quotes remain in storage. Pattern matching can miss identifiers.
