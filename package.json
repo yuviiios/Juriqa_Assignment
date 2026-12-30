@@ -12,6 +12,7 @@
     "test:unit": "tsc --target ES2020 --module commonjs --esModuleInterop --skipLibCheck --outDir .test-build lib/aiClient.ts lib/research.ts lib/clientSSE.ts lib/comparison.ts lib/llm.ts lib/storage.ts && node --test tests/*.test.cjs"
   },
   "dependencies": {
+    "lucide-react": "^0.468.0",
     "mammoth": "^1.6.0",
     "next": "^16.5.0",
     "openai": "^7.71.0",

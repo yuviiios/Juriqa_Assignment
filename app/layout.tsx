@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Contract Analyzer",
+  title: "Juriqa · Contract Assistant",
   description: "Analyze legal contracts with AI-powered Q&A",
 };
 

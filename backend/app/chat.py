@@ -28,6 +28,8 @@ class Question(BaseModel):
     topK: int = Field(default=4, ge=1, le=10, strict=True)
     useWebSearch: bool = Field(default=False, strict=True)
     webSearchMode: Literal["off", "auto", "on"] | None = None
+    threadId: UUID | None = None
+    maxWebResults: int = Field(default=3, ge=1, le=3, strict=True)
     mode: str = Field(default="research", pattern="^(ask|research|multi)$")
 
 
@@ -41,9 +43,9 @@ def event(data):
     return "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
 
 
-async def background_with_step(question):
+async def background_with_step(question, limit):
     try:
-        web = await web_background(question)
+        web = await web_background(question, limit)
     except Exception:  # noqa: BLE001 - a background service failure leaves the contract result usable
         web = None
     if web is None:
@@ -51,7 +53,7 @@ async def background_with_step(question):
             "heading": "Web search unavailable",
             "text": "No permitted public query or web service available.",
         }
-    return web, {"heading": "Web background", "text": f"{len(web)} public results."}
+    return web, {"heading": "Web background", "text": f"Public results found: {len(web)}."}
 
 
 def get_docs(ids, scope):
@@ -65,10 +67,10 @@ def get_docs(ids, scope):
 
 
 @router.get("/conversations/{ids}")
-def conversation(ids: str, scope: Owner):
+def conversation(ids: str, scope: Owner, threadId: UUID | None = None):
     docs = get_docs(ids.split(","), scope)
     messages = []
-    for question, result in history(docs):
+    for question, result in history(docs, thread=threadId):
         messages.append({"role": "user", "content": question})
         messages.append(
             {
@@ -92,7 +94,7 @@ class Draft(Question):
 def save_draft(body: Draft, scope: Owner):
     docs = get_docs(body.documents, scope)
     r = Redactor()
-    persist(docs, r.mask(body.question), {"answer": r.mask(body.draft), "incomplete": True})
+    persist(docs, r.mask(body.question), {"answer": r.mask(body.draft), "incomplete": True}, body.threadId)
     return {"success": True}
 
 
@@ -118,30 +120,29 @@ def research(
                 clean = redactor.mask(body.question)
                 workflow = [
                     {
-                        "heading": "Privacy check",
-                        "text": "Screened the question for personal identifiers.",
+                        "heading": "PII guardrail",
+                        "text": (
+                            "PII detected · Masked matching identifiers in the question."
+                            if redactor.tokens else "No matching identifiers found in the question."
+                        ),
                     }
                 ]
                 yield event({"step": workflow[0]})
                 web = None
                 web_mode = body.webSearchMode or ("on" if body.useWebSearch else "off")
                 if web_mode == "on":
-                    web, step = await background_with_step(clean)
+                    web, step = await background_with_step(clean, body.maxWebResults)
                     workflow.append(step)
                     yield event({"step": step})
-                turns = [(q, r) for q, r in await asyncio.to_thread(history, docs, 4) if r.get("quotes")]
+                turns = [(q, r) for q, r in await asyncio.to_thread(history, docs, 4, body.threadId) if r.get("quotes")]
                 key = cache_key(docs, body.mode + ":" + body.question, body.topK, turns)
                 result = cache.get_cache(key) if web_mode == "off" else None
                 if result:
-                    yield event(
-                        {
-                            "step": {
-                                "heading": "Reusing verified answer",
-                                "text": "Matched this contract and conversation.",
-                            }
-                        }
-                    )
-                    await asyncio.to_thread(persist, docs, clean, result)
+                    step = {"heading": "Reusing verified answer", "text": "Matched this contract and conversation."}
+                    workflow.append(step)
+                    yield event({"step": step})
+                    result = {**result, "workflow": workflow}
+                    await asyncio.to_thread(persist, docs, clean, result, body.threadId)
                     yield event(result)
                     return
                 masked_turns = [
@@ -157,6 +158,12 @@ def research(
                 async for item in execute(graph, state):
                     if "result" in item:
                         verified = item["result"]["verified"]
+                        count = len(verified.get("quotes", []))
+                        step = {"heading": "Citation verification", "text": (
+                            f"Verified {count} contract citation{'s' if count != 1 else ''}." if count else "No citations passed verification."
+                        )}
+                        workflow.append(step)
+                        yield event({"step": step})
                         if web_mode == "auto":
                             step = {
                                 "heading": "Background routing",
@@ -167,7 +174,7 @@ def research(
                             workflow.append(step)
                             yield event({"step": step})
                             if not verified.get("quotes"):
-                                web, step = await background_with_step(clean)
+                                web, step = await background_with_step(clean, body.maxWebResults)
                                 workflow.append(step)
                                 yield event({"step": step})
                         result = {
@@ -176,7 +183,7 @@ def research(
                             "workflow": workflow,
                             "webResults": web,
                         }
-                        await asyncio.to_thread(persist, docs, clean, result)
+                        await asyncio.to_thread(persist, docs, clean, result, body.threadId)
                         if result.get("quotes") and web_mode == "off":
                             cache.set_cache(key, result)
                         yield event(result)

@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { researchPassages } from "./agentTools";
+import { maskPII } from "./researchSources";
 import type { DocumentMetadata } from "./storage";
 
 // Keep a small, process-local index for repeat searches on the same upload.
@@ -38,7 +39,7 @@ export async function semanticSearch(
     vectors = [];
     for (let start = 0; start < passages.length; start += 64) {
       signal.throwIfAborted();
-      vectors.push(...await embed(client, model, passages.slice(start, start + 64), signal));
+      vectors.push(...await embed(client, model, passages.slice(start, start + 64).map(p => maskPII(p).query), signal));
     }
     if (indexes.size >= 4) indexes.delete(indexes.keys().next().value!);
     indexes.set(key, { vectors, expires: Date.now() + 3600000 });

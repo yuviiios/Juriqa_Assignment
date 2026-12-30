@@ -29,7 +29,7 @@ async function ensureDirs() {
   ]);
 }
 
-function validId(id: string) {
+export function validId(id: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 }
 
@@ -112,7 +112,12 @@ export async function deleteDocument(id: string, ownerId: string | null): Promis
     const filepath = path.join(UPLOADS_DIR, path.basename(meta.filename));
     await fs.unlink(filepath).catch(() => {});
     await fs.unlink(metaPath).catch(() => {});
-    await fs.unlink(path.join(HISTORY_DIR, `${id}.json`)).catch(() => {});
+    const histories = await fs.readdir(HISTORY_DIR);
+    for (const name of histories) {
+      if (name.split(".").slice(0, -1).includes(id)) {
+        await fs.unlink(path.join(HISTORY_DIR, name)).catch(() => {});
+      }
+    }
   }
 }
 
@@ -127,10 +132,20 @@ export interface SavedMessage {
   coverage?: { sections: number; passages: number };
 }
 
-export async function getHistory(id: string, ownerId: string | null): Promise<SavedMessage[]> {
-  if (!validId(id) || !(await getDocument(id, ownerId))) return [];
+async function ownsSelection(key: string, owner: string | null) {
+  const ids = key.split(".");
+  return ids.length <= 4 && (await Promise.all(ids.map(id => getDocument(id, owner)))).every(Boolean);
+}
+
+function historyPath(id: string, threadId?: string) {
+  if (threadId !== undefined && !validId(threadId)) throw new Error("Invalid thread");
+  return path.join(HISTORY_DIR, threadId ? `${id}.thread-${threadId}.json` : `${id}.json`);
+}
+
+export async function getHistory(id: string, ownerId: string | null, threadId?: string): Promise<SavedMessage[]> {
+  if (!(await ownsSelection(id, ownerId))) return [];
   try {
-    const data = await fs.readFile(path.join(HISTORY_DIR, `${id}.json`), "utf-8");
+    const data = await fs.readFile(historyPath(id, threadId), "utf-8");
     const parsed: unknown = JSON.parse(data);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -138,10 +153,10 @@ export async function getHistory(id: string, ownerId: string | null): Promise<Sa
   }
 }
 
-export async function saveHistory(id: string, messages: SavedMessage[], ownerId: string | null): Promise<void> {
-  if (!validId(id) || !(await getDocument(id, ownerId))) throw new Error("Document not found");
+export async function saveHistory(id: string, messages: SavedMessage[], ownerId: string | null, threadId?: string): Promise<void> {
+  if (!(await ownsSelection(id, ownerId))) throw new Error("Document not found");
   await ensureDirs();
-  const file = path.join(HISTORY_DIR, `${id}.json`);
+  const file = historyPath(id, threadId);
   const next = `${file}.${randomUUID()}.tmp`;
   await fs.writeFile(next, JSON.stringify(messages), "utf-8");
   await fs.rename(next, file);

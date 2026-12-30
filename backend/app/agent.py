@@ -128,6 +128,8 @@ async def tools(state):
                 else:
                     seen.add(key)
                     progress("Research tool", name.replace("_", " ").capitalize())
+                    if isinstance(args, Search):
+                        args.query = state["redactor"].mask(args.query)
                     hits = await asyncio.to_thread(list, select_passages(name, args, state))
                     rows = []
                     seeds = {}
@@ -167,7 +169,7 @@ async def tools(state):
                     observation = (
                         json.dumps(rows, ensure_ascii=False) if rows else "No matching passage."
                     )
-                    progress("Evidence retrieved", f"{len(rows)} passages found.")
+                    progress("Evidence retrieved", f"Passages found: {len(rows)}.")
             except (ValidationError, ValueError, TypeError):
                 pass
         messages.append({"role": "tool", "tool_call_id": call["id"], "content": observation})
@@ -254,10 +256,17 @@ def build_graph(model, verify=None):
             fn = call.get("function") or {}
             call["id"] = call.get("id") or f"round_{state['rounds']}_call_{i}"
             call["type"] = "function"
+            arguments = fn.get("arguments") or "{}"
+            try:
+                arguments = json.dumps(json.loads(arguments), ensure_ascii=False)
+            except (TypeError, ValueError):
+                arguments = "{"
             call["function"] = {
                 "name": fn.get("name") or "invalid",
-                "arguments": fn.get("arguments") or "{}",
+                "arguments": state["redactor"].mask(arguments),
             }
+        if response.get("content"):
+            response["content"] = state["redactor"].mask(response["content"])
         response["tool_calls"] = calls
         return {"messages": state["messages"] + [response], "rounds": state["rounds"] + 1}
 
