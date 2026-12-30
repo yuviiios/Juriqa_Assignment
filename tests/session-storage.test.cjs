@@ -28,10 +28,21 @@ test('documents and history stay within their owning browser session', async () 
     await storage.saveHistory(id, [{ role: 'user', content: 'Question' }], owner);
     assert.deepEqual(await storage.getHistory(id, visitor), []);
     await assert.rejects(storage.saveHistory(id, [], visitor), /not found/);
+    const second = randomUUID();
+    const thread = randomUUID();
+    await storage.saveDocument(second, Buffer.from('%PDF-example'), 'second.pdf', 'pdf', 'Other clause', owner);
+    const selection = [id, second].join('.');
+    const conversation = [{ role: 'user', content: 'Comparison' }];
+    await storage.saveHistory(selection, conversation, owner, thread);
+    assert.deepEqual(await storage.getHistory(selection, owner, thread), conversation);
+    assert.deepEqual(await storage.getHistory(selection, owner), []);
+    assert.deepEqual(await storage.getHistory(id, owner, thread), []);
+    assert.deepEqual(await storage.getHistory(selection, visitor, thread), []);
     await storage.deleteDocument(id, visitor);
     assert.ok(await storage.getDocument(id, owner));
     await storage.deleteDocument(id, owner);
     assert.equal(await storage.getDocument(id, owner), null);
+    assert.deepEqual(await fs.readdir(path.join(dataDir, 'history')), []);
   } finally {
     await fs.rm(dataDir, { recursive: true, force: true });
   }

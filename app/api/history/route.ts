@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDocument, getHistory, saveHistory, SavedMessage } from "@/lib/storage";
+import { getDocument, getHistory, saveHistory, validId, SavedMessage } from "@/lib/storage";
 import { verifyQuote } from "@/lib/quoteVerification";
 import { sessionId } from "@/lib/session";
 import { safeWebUrl } from "@/lib/researchSources";
@@ -19,17 +19,19 @@ function validResearch(message: SavedMessage) {
 
 export async function GET(request: NextRequest) {
   const params = new URL(request.url).searchParams;
+  const threadId = params.get("threadId") ?? undefined;
+  if (threadId !== undefined && !validId(threadId)) return NextResponse.json({ error: "Invalid thread" }, { status: 400 });
   const ids = (params.get("documentIds") || params.get("documentId") || "").split(",");
   const owner = sessionId(request);
   const docs = await Promise.all(ids.map(id => getDocument(id, owner)));
   if (!owner || ids.length > 4 || !docs.every(Boolean)) {
     return NextResponse.json({ error: "Document not found" }, { status: 404 });
   }
-  const messages = ids.length === 1 ? await getHistory(ids[0], owner) : [];
+  const messages = await getHistory(ids.join("."), owner, threadId);
   if (pythonEnabled()) {
     try {
       await Promise.all(docs.map(doc => registerDocument(doc!)));
-      const response = await backendRequest(owner, `/v1/conversations/${ids.join(",")}`);
+      const response = await backendRequest(owner, `/v1/conversations/${ids.join(",")}${threadId ? "?threadId=" + threadId : ""}`);
       const history = await response.json();
       messages.push(...history.messages);
     } catch {
@@ -42,11 +44,13 @@ export async function GET(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
-    const id = body.documentId;
+    const ids = body.documentIds ?? [body.documentId];
+    const { threadId } = body;
+    if (threadId !== undefined && !validId(threadId)) return NextResponse.json({ error: "Invalid thread" }, { status: 400 });
     const messages: unknown = body.messages;
     const ownerId = sessionId(request);
     if (pythonEnabled()) {
-      const ids = body.documentIds;
+      if (!Array.isArray(body.documentIds)) return NextResponse.json({ error: "Invalid draft" }, { status: 400 });
       if (!ownerId || !Array.isArray(ids) || !ids.length || ids.length > 4 ||
           !ids.every(id => typeof id === "string") ||
           !(await Promise.all(ids.map(id => getDocument(id, ownerId)))).every(Boolean) ||
@@ -54,12 +58,15 @@ export async function PUT(request: NextRequest) {
         return NextResponse.json({ error: "Invalid draft" }, { status: 400 });
       }
       await backendRequest(ownerId, "/v1/conversations/draft", {
-        method: "POST", body: JSON.stringify({ documents: ids, question: body.question, draft: body.draft }),
+        method: "POST", body: JSON.stringify({ documents: ids, threadId, question: body.question, draft: body.draft }),
       });
       return NextResponse.json({ success: true });
     }
-    const document = typeof id === "string" ? await getDocument(id, ownerId) : null;
-    if (!document) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 4 || !ids.every(id => typeof id === "string")) {
+      return NextResponse.json({ error: "Invalid documents" }, { status: 400 });
+    }
+    const docs = await Promise.all(ids.map(id => getDocument(id, ownerId)));
+    if (!docs.every(Boolean)) {
       return NextResponse.json({ error: "Document not found" }, { status: 404 });
     }
     if (!Array.isArray(messages) || messages.length > 200 ||
@@ -68,11 +75,11 @@ export async function PUT(request: NextRequest) {
           typeof m.content === "string" && m.content.length <= 20000 &&
           validResearch(m) &&
           (m.quotes === undefined || (Array.isArray(m.quotes) && m.quotes.every((q) =>
-            q && q.verified === true && q.documentId === id &&
-            typeof q.text === "string" && verifyQuote(q.text, document.textContent)))))) {
+            q && q.verified === true && typeof q.text === "string" &&
+            docs.some(doc => doc?.id === q.documentId && verifyQuote(q.text, doc.textContent))))))) {
       return NextResponse.json({ error: "Invalid chat history" }, { status: 400 });
     }
-    await saveHistory(id, messages, ownerId);
+    await saveHistory(ids.join("."), messages, ownerId, threadId);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("History save failed:", error);

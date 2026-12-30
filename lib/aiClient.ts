@@ -39,12 +39,13 @@ export async function registerDocument(doc: Pick<DocumentMetadata, "id" | "origi
 }
 
 export async function pythonStream(request: Request, docs: DocumentMetadata[], question: string,
-  mode: "ask" | "multi" | "research", topK = 4, webSetting: WebSearchMode | boolean = false) {
+  mode: "ask" | "multi" | "research", topK = 4, webSetting: WebSearchMode | boolean = false,
+  threadId?: string, maxWebResults = 3) {
   const owner = docs[0].ownerId;
   await Promise.all(docs.map(registerDocument));
   const upstream = await backendRequest(owner, "/v1/research/stream", {
     method: "POST", signal: request.signal,
-    body: JSON.stringify({ documents: docs.map(doc => doc.id), question, mode, topK, webSearchMode: webMode(webSetting) }),
+    body: JSON.stringify({ documents: docs.map(doc => doc.id), question, mode, topK, threadId, maxWebResults, webSearchMode: webMode(webSetting) }),
   });
   return eventStream(request, async (send, signal) => {
     let final: {raw: string; workflow: unknown; webResults: unknown; confidence: unknown; coverage: unknown} | undefined;

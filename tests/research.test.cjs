@@ -208,3 +208,44 @@ test("Auto searches after an abstention and sends only the allowlisted public qu
   assert.deepEqual(result.quotes, []);
   assert.doesNotMatch(result.answer, /external opinion/);
 });
+
+test("standalone research masks provider input and restores exact quoted identifiers locally", async t => {
+  setup(t);
+  const text = "1. Notices\nSend notice to legal@example.org.";
+  const source = { ...doc, textContent: text };
+  const events = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const body = await new Request(url, opts).json();
+    assert.doesNotMatch(JSON.stringify(body), /@example\.org/);
+    if (body.messages.length === 2) return stream({
+      tool_calls: [{index: 0, id: "lookup", function: {name: "get_section", arguments: '{"section_number":1}'}}],
+    });
+    const excerpt = body.messages.at(-1).content.split("\n")[1];
+    assert.match(excerpt, /PRIVATE_EMAIL/);
+    return stream({content: "Send a notice. [QUOTE]" + excerpt + "[/QUOTE]"});
+  });
+  await runResearch(source, "Where do I send notice? me@example.org", 1, false, researchModels(),
+    e => events.push(e), new AbortController().signal);
+  assert.match(events[0].step.text, /PII detected/);
+  assert.equal(events.at(-1).quotes[0].text, "Send notice to legal@example.org.");
+});
+
+test("standalone comparison retrieves every contract and requires citations for each", async t => {
+  setup(t);
+  const sources = [doc, {...doc, id:"two", textContent: doc.textContent.replace("60", "90")}];
+  let includeBoth = true;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const body = await new Request(url, opts).json();
+    if (body.messages.length === 2) return stream({
+      tool_calls: [{index: 0, id: "search", function: {name:"search_document", arguments:'{"query":"termination"}'}}],
+    });
+    const rows = JSON.parse(body.messages.at(-1).content);
+    assert.match(rows[1].evidence, /90 days/);
+    return stream({content: "Notice [QUOTE_DOC_1]" + quote + "[/QUOTE_DOC_1]" +
+      (includeBoth ? " [QUOTE_DOC_2]" + quote.replace("60","90") + "[/QUOTE_DOC_2]" : "")});
+  });
+  const good = (await ask("Compare notice", false, sources)).at(-1);
+  assert.deepEqual(good.quotes.map(q => q.documentId), ["one","two"]);
+  includeBoth = false;
+  assert.deepEqual((await ask("Compare termination", false, sources)).at(-1).quotes, []);
+});

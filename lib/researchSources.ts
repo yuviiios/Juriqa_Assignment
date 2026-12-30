@@ -24,14 +24,19 @@ const patterns: [string, RegExp][] = [
   ["CREDIT_CARD", /\b(?:\d{4}[- ]?){3}\d{4}\b/g],
   ["AADHAAR", /\b\d{4} \d{4} \d{4}\b/g],
   ["PAN", /\b[A-Z]{5}\d{4}[A-Z]\b/gi],
+  ["IBAN", /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){12,30}\b/g],
+  ["COMPANY", /\b(?:[A-Z][\w&-]* ){1,4}(?:Ltd|LLC|Inc|Corp|GmbH|Limited|PLC)\b/g],
+  ["PERSON", /\b(?:Mr|Mrs|Ms|Dr)\.? [A-Z][a-z]+(?: [A-Z][a-z]+){0,2}\b/g],
+  ["PASSPORT", /\b[A-Z]\d{7,8}\b/g],
+  ["ADDRESS", /\b\d{1,6} (?:[A-Za-z]+ ){1,4}(?:Road|Street|Lane|Avenue|Drive|Boulevard)\b/g],
   ["PHONE", /(?<!\w)(?:\+?\d{1,3}[-. ]?)?(?:\(\d{3}\)|\d{3})[-. ]?\d{3}[-. ]?\d{4}\b/g],
 ];
 
-export function maskPII(question: string) {
+export function maskPII(question: string, replace = (label: string, _value: string) => `[REDACTED_${label}]`) {
   const detected: string[] = [];
   let query = question;
   for (const [label, pattern] of patterns) {
-    const masked = query.replace(pattern, `[REDACTED_${label}]`);
+    const masked = query.replace(pattern, value => replace(label, value));
     if (masked !== query) detected.push(label);
     query = masked;
   }
@@ -48,7 +53,7 @@ export function safeWebUrl(value: unknown): value is string {
   }
 }
 
-export async function searchWeb(question: string, signal: AbortSignal): Promise<WebResult[]> {
+export async function searchWeb(question: string, signal: AbortSignal, maxResults = 3): Promise<WebResult[]> {
   const key = process.env.TAVILY_API_KEY;
   if (!key) throw new Error("Web search is unavailable. Set TAVILY_API_KEY on the server.");
   const topics = { liability: "limitation of liability", termination: "contract termination",
@@ -64,7 +69,7 @@ export async function searchWeb(question: string, signal: AbortSignal): Promise<
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query, search_depth: "basic", max_results: 3 }),
+    body: JSON.stringify({ query, search_depth: "basic", max_results: maxResults }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     cache: "no-store",
   });
@@ -81,7 +86,7 @@ export async function searchWeb(question: string, signal: AbortSignal): Promise<
       snippet: item.content.trim().slice(0, 1200),
       score: Math.round(score * 1000) / 10,
     });
-    if (sources.length === 3) break;
+    if (sources.length === maxResults) break;
   }
   return sources;
 }

@@ -106,3 +106,40 @@ def test_public_background_routing(client, document, monkeypatch, options, suppo
     if options.get("webSearchMode") == "auto":
         headings = [s["heading"] for s in final["workflow"]]
         assert headings.index("Checking evidence") < headings.index("Background routing")
+
+def test_guardrail_and_thread_isolation(client, monkeypatch):
+    doc = {
+        "id": str(uuid4()),
+        "name": "notice.pdf",
+        "text": "1. Notice\nSend notices to legal@example.org.",
+    }
+    assert client.post("/v1/documents/index", json=doc).status_code == 200
+    thread = str(uuid4())
+
+    async def model(messages, tools, emit):
+        assert "@example.org" not in str(messages)
+        if messages[0]["content"].startswith("You are an independent"):
+            return {"content": "SUPPORTED"}
+        if tools:
+            if len(messages) == 2:
+                return tool("get_section", '{"section":"1"}')
+            return {"role": "assistant", "content": "Ready"}
+        excerpt = json.loads(messages[-2]["content"])[0]["text"].splitlines()[1]
+        assert "[EMAIL_2]" in excerpt
+        return {"content": f"Send notices by email. [QUOTE_DOC_1]{excerpt}[/QUOTE_DOC_1]"}
+
+    monkeypatch.setattr(chat, "get_model", lambda: model)
+    response = client.post("/v1/research/stream", json={
+        "documents": [doc["id"]], "question": "Where do I send notice? me@example.org", "threadId": thread,
+    })
+    assert "me@example.org" not in response.text
+    result = json.loads(response.text.split("data: ")[-1])
+    assert "PII detected" in result["workflow"][0]["text"]
+    assert result["quotes"][0]["text"] == "Send notices to legal@example.org."
+    path = "/v1/conversations/" + doc["id"]
+    assert client.get(path).json()["messages"] == []
+    messages = client.get(path, params={"threadId": thread}).json()["messages"]
+    assert len(messages) == 2
+    assert "me@example.org" not in messages[0]["content"]
+    assert client.get(path, params={"threadId": str(uuid4())}).json()["messages"] == []
+    assert client.get(path, params={"threadId": thread}, headers={"x-juriqa-owner": "b" * 64}).status_code == 404

@@ -19,22 +19,24 @@ class Turn(Base):
     result: Mapped[dict] = mapped_column(JSON)
 
 
-def thread_id(docs):
+def thread_id(docs, thread=None):
+    if thread:
+        return hashlib.sha256(f"{thread_id(docs)}:{thread}".encode()).hexdigest()
     return hashlib.sha256(json.dumps([(d.id, d.version) for d in docs]).encode()).hexdigest()
 
 
-def history(docs, limit=100):
+def history(docs, limit=100, thread=None):
     with Session(engine()) as db:
         turns = db.scalars(
             select(Turn)
-            .where(Turn.owner == docs[0].owner, Turn.thread == thread_id(docs))
+            .where(Turn.owner == docs[0].owner, Turn.thread == thread_id(docs, thread))
             .order_by(Turn.id.desc())
             .limit(limit)
         )
         return [(t.question, t.result) for t in reversed(list(turns))]
 
 
-def persist(docs, question, result):
+def persist(docs, question, result, thread=None):
     with Session(engine()) as db, db.begin():
         for doc in sorted(docs, key=lambda d: d.id):
             current = owned(db, doc.owner, doc.id, lock=True)
@@ -44,7 +46,7 @@ def persist(docs, question, result):
             Turn(
                 run=str(uuid4()),
                 owner=docs[0].owner,
-                thread=thread_id(docs),
+                thread=thread_id(docs, thread),
                 documents=",".join(d.id for d in docs),
                 question=question,
                 result=result,

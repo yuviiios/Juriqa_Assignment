@@ -60,7 +60,7 @@ def public_query(question):
     return None
 
 
-async def web_background(question):
+async def web_background(question, limit=3):
     cfg = settings()
     query = public_query(question)
     if not cfg.enable_web_search or not cfg.tavily_api_key or not query:
@@ -69,11 +69,11 @@ async def web_background(question):
         response = await client.post(
             "https://api.tavily.com/search",
             headers={"Authorization": "Bearer " + cfg.tavily_api_key.get_secret_value()},
-            json={"query": query, "search_depth": "basic", "max_results": 3},
+            json={"query": query, "search_depth": "basic", "max_results": limit},
         )
         response.raise_for_status()
     results = []
-    for item in response.json()["results"][:3]:
+    for item in response.json()["results"][:limit]:
         url = urlparse(item["url"])
         if (
             url.scheme not in {"http", "https"}
