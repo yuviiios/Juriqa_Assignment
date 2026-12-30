@@ -167,7 +167,11 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
     setDraft(""); setSteps([]); setLoading(false);
   }
 
-  return <section className="chat-panel">
+  const [sourceFilter, setSourceFilter] = useState("All");
+  const [tab, setTab] = useState("Workflow");
+  const latest = [...messages].reverse().find(m => m.role === "assistant");
+  const trace = loading ? steps : latest?.workflow || [];
+  return <><section className="chat-panel">
     <div className="chat-heading">
       <div>
         <div className="eyebrow">{mode === "multi" ? "CROSS-DOCUMENT ANALYSIS" : mode === "agentic" ? "AGENTIC RESEARCH" : "DOCUMENT QUESTIONS"}</div>
@@ -179,7 +183,8 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
     <div className="chat-messages">
       {messages.length === 0 && !loading && <div className="chat-empty">
         <div className="empty-icon">§</div>
-        <h3>Start with a question</h3>
+        <h3>{mode === "agentic" ? "Research this contract" : "Start with a question"}</h3>
+        {mode === "agentic" && <div className="starter-list">{["When does this agreement renew?", "Which exceptions affect liability?", "How can either party terminate?"].map(q => <button key={q} onClick={() => setInput(q)}>{q}</button>)}</div>}
         <p>{mode === "multi" ? "Compare terms, obligations or risks across the selected contracts." :
           mode === "agentic" ? "Search for related clauses, inspect sections and follow the research steps as the answer takes shape." :
           "Ask about a clause, obligation, deadline or risk. Answers link to exact contract text."}</p>
@@ -234,5 +239,13 @@ export default function ChatPanel({ documents, mode, onQuoteClick }: {
           <button type="submit" className="primary-button" disabled={!input.trim() || !historyReady}>Ask question <span>↗</span></button>}
       </div>
     </form>
-  </section>;
+  </section>{mode === "agentic" && <aside className="evidence-desk"><div className="desk-label">RESEARCH INSPECTOR</div><h2>Evidence desk</h2>
+    <div className="desk-tabs">{["Workflow","Sources","Architecture"].map(t => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>{t}</button>)}</div>
+    {tab === "Workflow" && (trace.length ? <ol className="desk-timeline">{trace.map((s,i) => <li key={i}><strong>{s.heading}</strong><p>{s.text}</p></li>)}</ol> : <p>Ask a question to see the research steps here.</p>)}
+    {tab === "Sources" && <><div className="source-filters">{["All","Contracts","Web"].map(f => <button key={f} aria-pressed={f === sourceFilter} onClick={() => setSourceFilter(f)}>{f}</button>)}</div>{sourceFilter !== "Web" && !loading && latest?.quotes?.map((q,i) => <button key={i} className="desk-quote" onClick={() => onQuoteClick(q)}><small>CONTRACT SOURCE {i+1}</small><strong>{q.documentName}</strong>{q.text}</button>)}
+      {sourceFilter !== "Contracts" && !loading && latest?.webResults?.filter(r => safeWebUrl(r.url)).map((r,i) => <a key={i} className="desk-quote" href={r.url} target="_blank" rel="noreferrer"><small>PUBLIC BACKGROUND</small>{r.title}</a>)}
+      {(loading || (!latest?.quotes?.length && !latest?.webResults?.length)) && <p>Sources appear when a question returns evidence.</p>}</>}
+    {tab === "Architecture" && <details className="request-preview"><summary>Preview research request</summary><pre>{JSON.stringify({documentId, question: input.trim(), topK, webSearchMode}, null, 2)}</pre></details>}
+    {tab === "Architecture" && <ol className="desk-timeline">{[["Screen question","Mask supported personal identifiers."],["Search contracts","Retrieve passages from the selected document."],["Follow references","Inspect linked clauses and refine the search."],["Verify citations","Match quoted language to the source text."],["Route background","Auto checks for public background when citation verification fails."]].map(([title, detail]) => <li key={title}><strong>{title}</strong><p>{detail}</p></li>)}</ol>}
+  </aside>}</>;
 }

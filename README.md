@@ -29,6 +29,30 @@ Ask starts with retrieval. Research and multi-document chat let LangGraph choose
 
 The verifier checks each claim's citations against retrieved passages, document identity, exact text and numeric facts. A separate model call checks support. Next.js verifies the final quotes again. Confidence is a heuristic based on evidence coverage and retries. It is uncalibrated. Research steps show actual actions and outcomes. The authenticated `/metrics` endpoint exposes counts and timing. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces.
 
+### Research workspace
+
+Uploading a contract opens Research. Use the source library to switch contracts, upload another file, or open the reader. The evidence desk shows streamed actions for the current question. Select **Sources** to filter verified contract passages and public background. Opening a contract quote highlights its location in the reader.
+
+The **Architecture** tab explains the research stages and previews the current request. The full platform follows this flow.
+
+```mermaid
+flowchart TD
+    UI[Research workspace] --> Gateway[Next.js session and document checks]
+    Gateway --> API[FastAPI screening and conversation context]
+    API --> Planner[LangGraph planner]
+    Planner --> Tools[Scoped contract tools]
+    Tools --> Retrieval[Hybrid retrieval or keyword fallback]
+    Retrieval --> Links[Follow linked clauses]
+    Links --> Planner
+    Planner --> Draft[Stream draft]
+    Draft --> Verify[Verify quotes and claim support]
+    Verify -->|Retry within budget| Planner
+    Verify --> Result[Verified answer or abstention]
+    Result -->|Auto and insufficient evidence| Web[Allowlisted public background]
+    Result --> Desk[Gateway quote check and evidence desk]
+    Web --> Desk
+```
+
 ### Adaptive contract research
 
 In **Research**, ask a question such as “What notice do we have to give to stop renewal?” A matching renewal clause may delegate the actual deadline to another section. When a retrieved passage names a section, clause or article, Juriqa looks up its numbered heading in the same contract and adds the opening passage to the evidence. It follows up to two hops per lookup and adds at most three linked passages per document per question. **Research steps** shows each link. Missing targets and duplicate headings require further inspection. The resolver handles explicit numbered references such as `clause 7.2(b)`. It does not resolve every drafting convention.

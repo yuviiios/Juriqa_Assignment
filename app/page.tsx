@@ -28,14 +28,16 @@ export default function Home() {
   }, []);
 
   function open(doc: DocumentSummary, mode: "chat" | "agentic" = "chat") {
-    setSelectedDoc(doc); setTarget(null); setView(mode); setError("");
+    setReader(false); setSelectedDoc(doc); setTarget(null); setView(mode); setError("");
   }
+  const [reader, setReader] = useState(false);
   function cited(quote: VerifiedQuote) {
     const doc = documents.find((item) => item.id === quote.documentId);
     if (!doc) return;
     if (selectedDoc?.id !== doc.id || (view !== "chat" && view !== "agentic")) {
       setSelectedDoc(doc); setView("chat");
     }
+    setReader(true);
     setTarget({ text: quote.text, occurrence: quote.occurrence, nonce: Date.now() });
   }
   async function remove(doc: DocumentSummary) {
@@ -67,13 +69,13 @@ export default function Home() {
       <section className="hero">
         <div className="hero-copy">
           <div className="eyebrow">THE CONTRACT WORKSPACE</div>
-          <h1>Read the fine print.<br /><em>Find the truth.</em></h1>
+          <h1>Contract research<br /><em>workspace</em></h1>
           <p>Explore contracts with AI answers that trace back to exact, verified language. Compare versions and ask questions across your library.</p>
-          <div className="hero-proof"><span>01 / Upload</span><span>02 / Ask</span><span>03 / Verify</span></div>
+
         </div>
         <DocumentUpload onUpload={(doc) => {
           setDocuments((current) => [doc, ...current]);
-          open(doc);
+          open(doc, "agentic");
         }} />
       </section>
       <section className="library-section">
@@ -126,9 +128,21 @@ export default function Home() {
       {view === "compare" && activeDocs.length === 2 ?
         <ComparisonView doc1={activeDocs[0]} doc2={activeDocs[1]} onBack={() => setView("library")} /> :
         view === "multi" ? <div className="multi-workspace"><ChatPanel key={activeIds.join(":")} documents={activeDocs} mode="multi" onQuoteClick={cited} /></div> :
+        view === "agentic" && selectedDoc ? <div className="studio">
+          <aside className="source-desk"><div className="desk-label">SOURCE LIBRARY</div><h2>Contracts</h2>
+            <div className="source-list">{documents.map(doc => <button key={doc.id} aria-pressed={doc.id === selectedDoc.id} onClick={() => open(doc, "agentic")}>
+              <small>{doc.fileType.toUpperCase()}</small><strong>{doc.filename}</strong><span>{formatSize(doc.fileSize)}</span></button>)}</div>
+            <DocumentUpload onUpload={doc => { setDocuments(d => [doc, ...d]); open(doc, "agentic"); }} />
+            <button className="outline-button" onClick={() => setReader(true)}>Open source reader</button>
+          </aside>
+          <ChatPanel key={selectedDoc.id} documents={[selectedDoc]} mode="agentic" onQuoteClick={cited} />
+          {reader && <dialog ref={el => { if(el && !el.open) el.showModal(); }} className="source-overlay" aria-label="Source reader" onClose={() => setReader(false)}>
+            <button autoFocus className="outline-button" onClick={() => setReader(false)}>Close reader</button>
+            <DocumentViewer documentId={selectedDoc.id} fileType={selectedDoc.fileType} target={target} /></dialog>}
+        </div> :
         selectedDoc && <div className="split-workspace">
           <DocumentViewer documentId={selectedDoc.id} fileType={selectedDoc.fileType} target={target} />
-          <ChatPanel key={selectedDoc.id} documents={[selectedDoc]} mode={view === "agentic" ? "agentic" : "chat"} onQuoteClick={cited} />
+          <ChatPanel key={selectedDoc.id} documents={[selectedDoc]} mode="chat" onQuoteClick={cited} />
         </div>}
     </main>}
     <footer className="app-footer"><span>JURIQA / CONTRACT INTELLIGENCE</span><span>Evidence you can open. Answers you can check.</span></footer>
